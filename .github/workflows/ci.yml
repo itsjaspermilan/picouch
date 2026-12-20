@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - run: make test
+      - run: make check
+      - run: test -z "$(gofmt -l daemon)"
+      - run: bash -n install/install.sh
+      - run: make daemon ARCH=arm64 && make daemon ARCH=amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: picouchd
+          path: build/

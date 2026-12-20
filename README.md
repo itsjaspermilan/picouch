@@ -1,0 +1,52 @@
+# PiCouch
+
+**An open-source living-room TV experience for the Raspberry Pi 5.**
+
+PiCouch turns a Raspberry Pi into a TV box that feels like one product: one home
+screen, one remote and one set of profiles across your
+[Jellyfin](https://jellyfin.org) library, [Seerr](https://github.com/seerr-team/seerr)
+requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
+
+> **Status:** early development (milestone 0). Not ready for daily use yet.
+
+## Goals
+
+- **Easy to use.** Big artwork, one obvious action per screen, and a remote that
+  always behaves the same way. No file browsers, add-ons or skins to manage.
+- **Made for Jellyfin.** Resume and Next Up work properly, with skip intro/credits,
+  trickplay thumbnails and hardware HEVC playback.
+- **Profiles that follow you.** Picking a profile switches Jellyfin, Seerr and YouTube at once.
+- **Requests built in.** Search your library and request anything missing via Seerr.
+- **Plays nicely with your home.** HDMI-CEC power and TV remote control, plus a
+  Home Assistant integration.
+- **Open and hackable.** GPL-3.0, plain Debian underneath, and a system page that
+  shows what's going on.
+
+## Requirements
+
+- Raspberry Pi 5 (4 GB or more), running Raspberry Pi OS Lite 64-bit (Debian 13 "trixie")
+- A Jellyfin server (10.10 or newer). Seerr and Home Assistant are optional.
+
+## Install
+
+Release images and a one-line installer will come with the first release. Until
+then, see [docs/development.md](docs/development.md).
+
+## Architecture
+
+| Part | Tech | Role |
+| --- | --- | --- |
+| `daemon/` | Go | `picouchd`: serves the UI and API; talks to Jellyfin, Seerr, mpv, CEC and Home Assistant |
+| `ui/` | Svelte 5 + TypeScript | The 10-foot TV interface, shown in a Chromium kiosk |
+| `install/` | Bash | Turns a fresh Raspberry Pi OS Lite install into a PiCouch appliance (sway kiosk session) |
+
+Video plays in mpv with hardware decoding. The UI is embedded in the `picouchd` binary.
+
+## Contributing
+
+PiCouch is in early development. Issues and ideas are welcome. See
+[docs/development.md](docs/development.md) to get a dev environment running.
+
+## Licence
+
+[GPL-3.0](LICENSE). PiCouch is not affiliated with Jellyfin, Seerr, YouTube or Raspberry Pi Ltd.

@@ -1,0 +1,43 @@
+# Development
+
+PiCouch is developed in a Debian 13 VM that mimics the Pi, then deployed to real hardware.
+
+## Tools
+
+- Go (see `daemon/go.mod`) and Node.js LTS
+- QEMU/KVM and `xorriso` for the dev VM
+
+## Dev VM
+
+1. Download the Debian 13 **generic** (not genericcloud, which has no GPU drivers) cloud image
+   and create an overlay disk:
+   ```sh
+   curl -LO https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
+   qemu-img create -f qcow2 -F qcow2 -b debian-13-generic-amd64.qcow2 picouch.qcow2 16G
+   ```
+2. Create a cloud-init seed ISO with a `picouch` user (passwordless sudo, groups
+   `video render input audio`) and your SSH key:
+   ```sh
+   xorriso -as genisoimage -output seed.iso -volid cidata -joliet -rock user-data meta-data
+   ```
+3. Boot it with a virtio GPU window acting as the TV and SSH forwarded to port 2222:
+   ```sh
+   qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -smp 4 -m 4096 \
+     -drive file=picouch.qcow2,if=virtio -drive file=seed.iso,media=cdrom,readonly=on \
+     -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8099-:8099 \
+     -device virtio-vga-gl,xres=1920,yres=1080 -display gtk,gl=on \
+     -device virtio-keyboard-pci -device virtio-tablet-pci -name "PiCouch TV"
+   ```
+
+## Build and deploy
+
+```sh
+make test            # build UI, vet and test the daemon
+make deploy          # build for amd64 and install into the dev VM (picouch@localhost:2222)
+make deploy HOST=pi@192.168.1.50   # build for arm64 and install on a Pi
+```
+
+`make deploy` runs `install/install.sh`, which is idempotent.
+
+For quick UI work, run `npm run dev` in `ui/`. Vite proxies `/api` to a `picouchd`
+on `localhost:8099`; the VM forwards that port.

@@ -1,0 +1,24 @@
+:root {
+  --bg: #0b0d12;
+  --surface: #161a22;
+  --text: #f2f4f8;
+  --text-dim: #8b93a3;
+  --accent: #f5a524;
+  --radius: 16px;
+  font-family: Inter, 'Noto Sans', system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  cursor: none;
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+}

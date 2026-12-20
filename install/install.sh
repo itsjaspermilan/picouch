@@ -1,0 +1,133 @@
+#!/bin/bash
+# PiCouch installer for Raspberry Pi OS Lite (64-bit, Debian 13 "trixie") or Debian 13.
+# Turns the machine into a PiCouch TV appliance: auto-login into a kiosk
+# Wayland session (sway) that runs picouchd and the TV shell.
+#
+# Usage: sudo ./install.sh --binary /path/to/picouchd
+# Safe to re-run; it updates files in place.
+set -euo pipefail
+
+PICOUCH_USER=picouch
+BINARY=""
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--binary) BINARY="$2"; shift 2 ;;
+	--user) PICOUCH_USER="$2"; shift 2 ;;
+	-h | --help) sed -n '2,8p' "$0"; exit 0 ;;
+	*) echo "Unknown option: $1" >&2; exit 2 ;;
+	esac
+done
+
+log() { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
+[ -n "$BINARY" ] || die "--binary is required until release downloads exist"
+[ -x "$BINARY" ] || die "$BINARY is not an executable"
+. /etc/os-release
+[ "${VERSION_CODENAME:-}" = trixie ] || log "Warning: tested on Debian 13 (trixie); this is ${PRETTY_NAME:-unknown}"
+
+log "Installing packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+	sway greetd chromium mpv curl ca-certificates v4l-utils \
+	pipewire pipewire-pulse wireplumber \
+	fonts-inter fonts-noto-core fonts-noto-color-emoji >/dev/null
+
+log "Setting up user '$PICOUCH_USER'"
+if ! id "$PICOUCH_USER" >/dev/null 2>&1; then
+	useradd --create-home --shell /bin/bash "$PICOUCH_USER"
+fi
+for g in video render input audio; do
+	getent group "$g" >/dev/null && usermod -aG "$g" "$PICOUCH_USER"
+done
+USER_HOME=$(getent passwd "$PICOUCH_USER" | cut -d: -f6)
+
+log "Installing picouchd"
+install -m 0755 "$BINARY" /usr/local/bin/picouchd
+
+log "Writing session config"
+install -d /etc/picouch
+cat >/etc/picouch/sway.conf <<'EOF'
+# PiCouch kiosk session. Managed by install.sh; local changes are overwritten.
+default_border none
+default_floating_border none
+focus_follows_mouse no
+seat * hide_cursor 1000
+output * bg #0b0d12 solid_color
+for_window [app_id=".*"] fullscreen enable
+
+exec systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP
+exec systemctl --user start picouch-session.target
+EOF
+
+UNIT_DIR=/etc/systemd/user
+cat >"$UNIT_DIR/picouch-session.target" <<'EOF'
+[Unit]
+Description=PiCouch TV session
+Wants=picouchd.service picouch-shell.service
+EOF
+
+cat >"$UNIT_DIR/picouchd.service" <<'EOF'
+[Unit]
+Description=PiCouch daemon
+PartOf=picouch-session.target
+
+[Service]
+ExecStart=/usr/local/bin/picouchd
+Restart=always
+RestartSec=2
+EOF
+
+cat >"$UNIT_DIR/picouch-shell.service" <<'EOF'
+[Unit]
+Description=PiCouch TV shell (Chromium kiosk)
+PartOf=picouch-session.target
+After=picouchd.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'until curl -sf -o /dev/null http://127.0.0.1:8099/api/status; do sleep 0.5; done'
+ExecStart=/usr/bin/chromium --kiosk --app=http://127.0.0.1:8099/ \
+  --ozone-platform=wayland --user-data-dir=%h/.local/share/picouch/shell-browser \
+  --no-first-run --noerrdialogs --disable-infobars --disable-session-crashed-bubble \
+  --disable-features=Translate,MediaRouter --autoplay-policy=no-user-gesture-required \
+  --password-store=basic --check-for-update-interval=31536000
+Restart=always
+RestartSec=2
+EOF
+
+log "Configuring auto-login (greetd)"
+cat >/etc/greetd/config.toml <<EOF
+[terminal]
+vt = 7
+
+[default_session]
+command = "agreety --cmd /bin/bash"
+user = "_greetd"
+
+[initial_session]
+command = "sway --config /etc/picouch/sway.conf"
+user = "$PICOUCH_USER"
+EOF
+systemctl set-default graphical.target >/dev/null
+systemctl enable greetd.service >/dev/null 2>&1
+# Getty on tty1 is not needed on an appliance and competes for the console.
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+
+install -d -o "$PICOUCH_USER" -g "$PICOUCH_USER" "$USER_HOME/.local/share/picouch"
+
+log "Starting PiCouch"
+if systemctl is-active --quiet greetd; then
+	# Restart the user session so new units and binaries take effect.
+	if loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
+		systemctl --user -M "$PICOUCH_USER@" daemon-reload || true
+		systemctl --user -M "$PICOUCH_USER@" restart picouch-session.target picouchd.service picouch-shell.service || true
+	else
+		systemctl restart greetd
+	fi
+else
+	systemctl start greetd
+fi
+log "Done. PiCouch is running on http://$(hostname -I | awk '{print $1}'):8099/"
