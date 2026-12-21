@@ -167,6 +167,7 @@
 
   <div
     class="page"
+    data-own-scroll
     bind:this={page}
     onscroll={() => (scrolled = page.scrollTop > 120)}
     onfocusin={followFocus}

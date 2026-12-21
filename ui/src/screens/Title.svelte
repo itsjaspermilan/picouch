@@ -127,7 +127,8 @@
 <div class="title-screen">
   <Backdrop url={tmdb(shown?.backdrop, 1280, 'backdrop')} dim={scrolled ? 0.92 : 0.5} delay={0} />
 
-  <div class="page" bind:this={page} onscroll={() => (scrolled = page.scrollTop > 120)} onfocusin={followFocus}>
+  <div class="page"
+    data-own-scroll bind:this={page} onscroll={() => (scrolled = page.scrollTop > 120)} onfocusin={followFocus}>
     {#if !shown}
       <div class="loading">
         {#if error}<p class="error">{error}</p>{:else}<Spinner />{/if}

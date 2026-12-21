@@ -1,5 +1,6 @@
 import type { Attachment } from 'svelte/attachments'
 import { pickNext, type Direction } from './geometry'
+import { reveal } from './reveal'
 
 export interface FocusOptions {
   onSelect?: () => void
@@ -59,7 +60,7 @@ class FocusEngine {
     el.focus({ preventScroll: true })
     const group = el.closest<HTMLElement>('[data-focus-group]')
     if (group) this.groupMemory.set(group, el)
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    reveal(el)
     this.options.get(el)?.onFocus?.()
   }
 

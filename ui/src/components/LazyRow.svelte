@@ -3,6 +3,7 @@
   import { discover, type DItem, type DRow, type Tile as TileT } from '../lib/api'
   import { openDItem, openTile } from '../lib/discover'
   import { focusable } from '../lib/focus'
+  import { reveal } from '../lib/reveal'
   import { onEvent } from '../lib/input'
   import { nav } from '../lib/nav.svelte'
   import Collection from '../screens/Collection.svelte'
@@ -55,7 +56,7 @@
     // The row may have changed height under the focus; keep it in view.
     requestAnimationFrame(() => {
       const f = document.activeElement
-      if (f instanceof HTMLElement && el?.contains(f)) f.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      if (f instanceof HTMLElement && el?.contains(f)) reveal(f)
     })
   }
 
