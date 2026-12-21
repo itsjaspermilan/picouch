@@ -1,79 +1,80 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { api } from './lib/api'
+  import { focusScope } from './lib/focus'
+  import { onKey, startInput } from './lib/input'
+  import { nav } from './lib/nav.svelte'
+  import { session } from './lib/session.svelte'
+  import Home from './screens/Home.svelte'
+  import Profiles from './screens/Profiles.svelte'
+  import Welcome from './screens/Welcome.svelte'
 
-  type Status = { version: string; hostname: string }
+  let ready = $state(false)
 
-  let status = $state<Status | null>(null)
-  let now = $state(new Date())
-
-  onMount(() => {
-    const tick = setInterval(() => (now = new Date()), 1000)
-    const poll = async () => {
+  async function boot() {
+    for (;;) {
       try {
-        const res = await fetch('/api/status')
-        status = res.ok ? await res.json() : null
+        session.status = await api.status()
+        break
       } catch {
-        status = null
+        await new Promise((r) => setTimeout(r, 1000))
       }
     }
-    poll()
-    const statusTimer = setInterval(poll, 5000)
-    return () => {
-      clearInterval(tick)
-      clearInterval(statusTimer)
-    }
-  })
+    nav.reset(session.status.server ? Profiles : Welcome)
+    ready = true
+  }
 
-  const time = $derived(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+  onMount(() => {
+    startInput()
+    // Lowest-priority handler: screens can override by registering their own.
+    const off = onKey((key) => {
+      if (key === 'back') return nav.back()
+      if (key === 'home' && session.profile) {
+        nav.reset(Home)
+        return true
+      }
+      return false
+    })
+    boot()
+    return off
+  })
 </script>
 
-<main>
-  <header>
-    <span class="clock">{time}</span>
-  </header>
-  <section class="hero">
-    <h1>Pi<span>Couch</span></h1>
-    <p>
-      {#if status}
-        Ready on {status.hostname} · {status.version}
-      {:else}
-        Connecting…
-      {/if}
-    </p>
-  </section>
-</main>
+{#if !ready}
+  <div class="splash"><h1>Pi<span>Couch</span></h1></div>
+{/if}
+
+{#each nav.stack as entry, i (entry.id)}
+  <div
+    class={['screen', { hidden: i < nav.stack.length - 1 }]}
+    inert={i < nav.stack.length - 1}
+    {@attach focusScope}
+  >
+    <entry.component {...entry.props} />
+  </div>
+{/each}
 
 <style>
-  main {
-    height: 100%;
+  .splash {
+    position: fixed;
+    inset: 0;
     display: grid;
-    grid-template-rows: auto 1fr;
-    padding: 48px 80px;
-    box-sizing: border-box;
+    place-items: center;
   }
-  header {
-    display: flex;
-    justify-content: flex-end;
-  }
-  .clock {
-    font-size: 32px;
-    color: var(--text-dim);
-  }
-  .hero {
-    align-self: center;
-    text-align: center;
-  }
-  h1 {
+  .splash h1 {
     font-size: 128px;
     font-weight: 800;
     letter-spacing: -4px;
-    margin: 0;
   }
-  h1 span {
+  .splash span {
     color: var(--accent);
   }
-  p {
-    font-size: 28px;
-    color: var(--text-dim);
+  .screen {
+    position: fixed;
+    inset: 0;
+    animation: screen-in 280ms var(--ease);
+  }
+  .hidden {
+    visibility: hidden;
   }
 </style>

@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/itsjaspermilan/picouch/daemon/internal/config"
+	"github.com/itsjaspermilan/picouch/daemon/internal/events"
 	"github.com/itsjaspermilan/picouch/daemon/internal/server"
 	"github.com/itsjaspermilan/picouch/daemon/internal/web"
 )
@@ -22,11 +25,25 @@ var version = "dev"
 
 func main() {
 	listen := flag.String("listen", ":8099", "HTTP listen address")
+	statePath := flag.String("state", defaultStatePath(), "path of the state file (holds access tokens)")
+	allowRemote := flag.Bool("allow-remote", false, "expose the full API to the network (development only)")
 	flag.Parse()
 
+	store, err := config.Open(*statePath)
+	if err != nil {
+		slog.Error("cannot open state", "path", *statePath, "err", err)
+		os.Exit(1)
+	}
+	api := server.New(server.Options{
+		Version:     version,
+		UI:          web.FS(),
+		Store:       store,
+		Hub:         events.NewHub(),
+		AllowRemote: *allowRemote,
+	})
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(version, web.FS()).Handler(),
+		Handler:           api.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -44,4 +61,13 @@ func main() {
 		slog.Error("server failed", "err", err)
 		os.Exit(1)
 	}
+}
+
+func defaultStatePath() string {
+	dir := os.Getenv("XDG_DATA_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(dir, "picouch", "state.json")
 }

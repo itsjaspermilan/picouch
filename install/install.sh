@@ -49,7 +49,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
 	sway greetd chromium mpv curl ca-certificates v4l-utils \
 	pipewire pipewire-pulse wireplumber \
-	fonts-inter fonts-noto-core fonts-noto-color-emoji >/dev/null
+	fonts-inter fonts-jetbrains-mono fonts-noto-core fonts-noto-color-emoji >/dev/null
 
 log "Setting up user '$PICOUCH_USER'"
 if ! id "$PICOUCH_USER" >/dev/null 2>&1; then
@@ -91,7 +91,9 @@ Description=PiCouch daemon
 PartOf=picouch-session.target
 
 [Service]
-ExecStart=/usr/local/bin/picouchd
+# Optional overrides, e.g. PICOUCHD_ARGS=--allow-remote
+EnvironmentFile=-/etc/picouch/picouchd.env
+ExecStart=/usr/local/bin/picouchd $PICOUCHD_ARGS
 Restart=always
 RestartSec=2
 EOF
@@ -103,12 +105,14 @@ PartOf=picouch-session.target
 After=picouchd.service
 
 [Service]
+# Optional extra Chromium flags, e.g. PICOUCH_SHELL_ARGS=--remote-debugging-port=9222
+EnvironmentFile=-/etc/picouch/shell.env
 ExecStartPre=/bin/sh -c 'until curl -sf -o /dev/null http://127.0.0.1:8099/api/status; do sleep 0.5; done'
 ExecStart=/usr/bin/chromium --kiosk --app=http://127.0.0.1:8099/ \
   --ozone-platform=wayland --user-data-dir=%h/.local/share/picouch/shell-browser \
   --no-first-run --noerrdialogs --disable-infobars --disable-session-crashed-bubble \
   --disable-features=Translate,MediaRouter --autoplay-policy=no-user-gesture-required \
-  --password-store=basic --check-for-update-interval=31536000
+  --password-store=basic --check-for-update-interval=31536000 $PICOUCH_SHELL_ARGS
 Restart=always
 RestartSec=2
 EOF
@@ -133,7 +137,9 @@ systemctl enable greetd.service >/dev/null 2>&1
 # Getty on tty1 is not needed on an appliance and competes for the console.
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 
-install -d -o "$PICOUCH_USER" -g "$PICOUCH_USER" "$USER_HOME/.local/share/picouch"
+# Create as the user so parent directories (~/.local, ~/.local/share) aren't owned by root.
+chown "$PICOUCH_USER:" "$USER_HOME/.local" "$USER_HOME/.local/share" 2>/dev/null || true
+runuser -u "$PICOUCH_USER" -- mkdir -p "$USER_HOME/.local/share/picouch"
 
 log "Starting PiCouch"
 if [ "$SESSION_CHANGED" = 1 ] || ! loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then

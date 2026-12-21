@@ -41,3 +41,16 @@ make deploy HOST=pi@192.168.1.50   # build for arm64 and install on a Pi
 
 For quick UI work, run `npm run dev` in `ui/`. Vite proxies `/api` to a `picouchd`
 on `localhost:8099`; the VM forwards that port.
+
+## Debugging the VM
+
+- Drive the UI like a remote from the host:
+  `ssh -p 2222 picouch@localhost "curl -XPOST -d '{\"key\":\"right\"}' localhost:8099/api/input"`
+  (keys: up, down, left, right, select, back, home, menu, playpause, …).
+- Screenshots: install `grim` in the VM and run it with `WAYLAND_DISPLAY=wayland-1`.
+- Chrome DevTools for the shell: put `PICOUCH_SHELL_ARGS=--remote-debugging-port=9222`
+  in `/etc/picouch/shell.env`, restart with `systemctl --user restart picouch-shell`,
+  then tunnel it with `ssh -p 2222 -L 9222:localhost:9222 picouch@localhost`.
+- Daemon flags go in `/etc/picouch/picouchd.env` as `PICOUCHD_ARGS=...`.
+- Avoid `wtype` in the VM: its virtual keyboard breaks every new Chromium window
+  started afterwards (they segfault) until sway is restarted.

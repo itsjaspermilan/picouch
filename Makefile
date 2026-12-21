@@ -25,6 +25,7 @@ daemon: ui
 	cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags '$(LDFLAGS)' -o ../build/picouchd-linux-$(ARCH) ./cmd/picouchd
 
 test: ui
+	cd ui && npm test
 	cd daemon && go vet ./... && go test ./...
 
 check:

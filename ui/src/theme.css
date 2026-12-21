@@ -1,17 +1,29 @@
 :root {
   --bg: #0b0d12;
-  --surface: #161a22;
+  --bg-raised: #12151c;
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-strong: rgba(255, 255, 255, 0.12);
+  --glass: rgba(22, 26, 34, 0.72);
   --text: #f2f4f8;
   --text-dim: #8b93a3;
   --accent: #f5a524;
-  --radius: 16px;
+  --accent-text: #1a1204;
+  --danger: #ff6b6b;
+  --radius: 18px;
+  --radius-lg: 28px;
+  --safe-x: 96px;
+  --safe-y: 64px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mono: 'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace;
   font-family: Inter, 'Noto Sans', system-ui, sans-serif;
+  font-size: 24px;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   height: 100%;
   overflow: hidden;
@@ -21,4 +33,21 @@ html, body {
 
 #app {
   height: 100%;
+}
+
+:focus {
+  outline: none;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
 }

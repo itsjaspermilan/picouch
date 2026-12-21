@@ -3,34 +3,152 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
+	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"sync"
+
+	"github.com/itsjaspermilan/picouch/daemon/internal/config"
+	"github.com/itsjaspermilan/picouch/daemon/internal/events"
+	"github.com/itsjaspermilan/picouch/daemon/internal/jellyfin"
 )
 
-type Server struct {
-	version string
-	ui      fs.FS
+type Options struct {
+	Version string
+	UI      fs.FS
+	Store   *config.Store
+	Hub     *events.Hub
+	// AllowRemote exposes the full API to other machines. By default only the
+	// status and input endpoints are reachable from the network.
+	AllowRemote bool
 }
 
-func New(version string, ui fs.FS) *Server {
-	return &Server{version: version, ui: ui}
+type Server struct {
+	Options
+	hostname string
+
+	mu           sync.Mutex
+	quickConnect map[string]*pendingQuickConnect
+}
+
+func New(opts Options) *Server {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "PiCouch"
+	}
+	return &Server{Options: opts, hostname: host, quickConnect: map[string]*pendingQuickConnect{}}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.status)
-	mux.Handle("GET /", http.FileServerFS(s.ui))
-	return mux
+	mux.HandleFunc("POST /api/input", s.input)
+	mux.HandleFunc("GET /api/events", s.eventsSocket)
+
+	mux.HandleFunc("GET /api/setup/discover", s.discover)
+	mux.HandleFunc("POST /api/setup/server", s.setServer)
+	mux.HandleFunc("DELETE /api/setup/server", s.forgetServer)
+
+	mux.HandleFunc("GET /api/profiles", s.listProfiles)
+	mux.HandleFunc("GET /api/profiles/{id}/avatar", s.profileAvatar)
+	mux.HandleFunc("POST /api/profiles/{id}/password", s.passwordLogin)
+	mux.HandleFunc("POST /api/profiles/{id}/activate", s.activateProfile)
+	mux.HandleFunc("POST /api/profiles/{id}/signout", s.signOut)
+	mux.HandleFunc("POST /api/quickconnect", s.startQuickConnect)
+	mux.HandleFunc("GET /api/quickconnect/{id}", s.pollQuickConnect)
+
+	mux.Handle("GET /", http.FileServerFS(s.UI))
+	return s.guardRemote(mux)
+}
+
+var remoteAllowed = map[string]bool{
+	"GET /api/status": true,
+	"POST /api/input": true,
+}
+
+func (s *Server) guardRemote(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.AllowRemote && !isLoopback(r.RemoteAddr) && len(r.URL.Path) > 4 && r.URL.Path[:5] == "/api/" &&
+			!remoteAllowed[r.Method+" "+r.URL.Path] {
+			writeError(w, http.StatusForbidden, "this endpoint is only available on the device")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLoopback(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) device() jellyfin.Device {
+	return jellyfin.Device{ID: s.Store.Get().DeviceID, Name: s.hostname, Version: s.Version}
+}
+
+// jellyfinClient returns an unauthenticated client for the configured server.
+func (s *Server) jellyfinClient() (*jellyfin.Client, error) {
+	st := s.Store.Get()
+	if st.Server == nil {
+		return nil, errNoServer
+	}
+	return jellyfin.New(st.Server.URL, s.device()), nil
+}
+
+var errNoServer = errors.New("no Jellyfin server is set up")
+
+type statusResponse struct {
+	Version       string          `json:"version"`
+	Hostname      string          `json:"hostname"`
+	Server        *config.Server  `json:"server"`
+	ActiveProfile *profileSummary `json:"activeProfile"`
 }
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
-	host, _ := os.Hostname()
-	writeJSON(w, map[string]string{"version": s.version, "hostname": host})
+	st := s.Store.Get()
+	resp := statusResponse{Version: s.Version, Hostname: s.hostname, Server: st.Server}
+	if p, ok := st.Profiles[st.ActiveProfile]; ok {
+		resp.ActiveProfile = &profileSummary{ID: p.UserID, Name: p.Name, SignedIn: true}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
-func writeJSON(w http.ResponseWriter, v any) {
+func readJSON(r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(nil, r.Body, 1<<16)
+	return json.NewDecoder(r.Body).Decode(v)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// writeUpstreamError maps Jellyfin and network failures to a user-facing message.
+func writeUpstreamError(w http.ResponseWriter, err error) {
+	var apiErr *jellyfin.APIError
+	switch {
+	case errors.Is(err, errNoServer):
+		writeError(w, http.StatusConflict, err.Error())
+	case jellyfin.IsUnauthorized(err):
+		writeError(w, http.StatusUnauthorized, "Sign-in was rejected by the server")
+	case errors.As(err, &apiErr):
+		slog.Warn("jellyfin error", "err", err)
+		writeError(w, http.StatusBadGateway, "The Jellyfin server returned an error")
+	default:
+		slog.Warn("jellyfin unreachable", "err", err)
+		writeError(w, http.StatusBadGateway, "Can't reach the Jellyfin server")
+	}
 }
