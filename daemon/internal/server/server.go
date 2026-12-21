@@ -60,6 +60,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/quickconnect", s.startQuickConnect)
 	mux.HandleFunc("GET /api/quickconnect/{id}", s.pollQuickConnect)
 
+	mux.HandleFunc("GET /api/home", s.home)
+	mux.HandleFunc("GET /api/browse/{kind}", s.browse)
+	mux.HandleFunc("GET /api/search", s.search)
+	mux.HandleFunc("GET /api/items/{id}", s.item)
+	mux.HandleFunc("GET /api/items/{id}/seasons", s.seasons)
+	mux.HandleFunc("GET /api/items/{id}/episodes", s.episodes)
+	mux.HandleFunc("GET /api/items/{id}/nextup", s.nextUp)
+	mux.HandleFunc("GET /api/items/{id}/similar", s.similar)
+	mux.HandleFunc("PUT /api/items/{id}/played", s.setPlayed)
+	mux.HandleFunc("PUT /api/items/{id}/favorite", s.setFavorite)
+	mux.HandleFunc("GET /api/people/{id}/items", s.personItems)
+	mux.HandleFunc("GET /api/images/{id}/{kind}", s.image)
+
 	mux.Handle("GET /", http.FileServerFS(s.UI))
 	return s.guardRemote(mux)
 }

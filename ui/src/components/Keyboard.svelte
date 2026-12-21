@@ -7,12 +7,17 @@
     mode = 'text',
     submitLabel = 'Done',
     onsubmit,
+    compact = false,
   }: {
     value?: string
     mode?: 'text' | 'url' | 'password'
     submitLabel?: string
-    onsubmit: () => void
+    /** Without onsubmit there is no submit key (e.g. live search). */
+    onsubmit?: () => void
+    compact?: boolean
   } = $props()
+
+  let root: HTMLElement
 
   type KeyDef = { label: string; insert?: string; action?: 'shift' | 'symbols' | 'delete' | 'submit'; wide?: number }
 
@@ -45,8 +50,8 @@
       [
         { label: symbols ? 'abc' : '123', action: 'symbols', wide: 2 },
         ...(mode === 'url' ? urlKeys : []),
-        { label: 'space', insert: ' ', wide: mode === 'url' ? 3 : 5 },
-        { label: submitLabel, action: 'submit', wide: 3 },
+        { label: 'space', insert: ' ', wide: (mode === 'url' ? 3 : 5) + (onsubmit ? 0 : 3) },
+        ...(onsubmit ? [{ label: submitLabel, action: 'submit', wide: 3 } as KeyDef] : []),
       ],
     ]
   })
@@ -59,13 +64,13 @@
     } else if (k.action === 'delete') value = value.slice(0, -1)
     else if (k.action === 'shift') shift = !shift
     else if (k.action === 'symbols') symbols = !symbols
-    else if (k.action === 'submit') onsubmit()
+    else if (k.action === 'submit') onsubmit?.()
   }
 
   // Typing on a physical keyboard works too.
   onMount(() => {
     const onKeydown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.ctrlKey || e.altKey || e.metaKey || root.closest('[inert]')) return
       // Space and Enter stay "OK" so a keyboard can drive the on-screen keys like a remote.
       if (e.key.length === 1 && e.key !== ' ') value += e.key
       else if (e.key === 'Backspace') value = value.slice(0, -1)
@@ -79,7 +84,7 @@
   const display = $derived(mode === 'password' ? '•'.repeat(value.length) : value)
 </script>
 
-<div class="keyboard">
+<div class={["keyboard", { compact }]} bind:this={root}>
   <div class={['field', { password: mode === 'password' }]}>
     <span>{display}</span><i class="caret"></i>
   </div>
@@ -104,6 +109,23 @@
     flex-direction: column;
     gap: 12px;
     width: 1040px;
+  }
+  .compact {
+    width: 640px;
+    gap: 10px;
+  }
+  .compact .row {
+    gap: 10px;
+  }
+  .compact button {
+    height: 60px;
+    font-size: 24px;
+    border-radius: 12px;
+  }
+  .compact .field {
+    height: 72px;
+    font-size: 32px;
+    margin-bottom: 12px;
   }
   .field {
     height: 84px;

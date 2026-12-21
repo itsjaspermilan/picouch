@@ -1,0 +1,93 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { library, type HomeRow, type Item } from '../lib/api'
+  import { openItem, play } from '../lib/open'
+  import Backdrop from './Backdrop.svelte'
+  import Button from './Button.svelte'
+  import Card from './Card.svelte'
+  import Hero from './Hero.svelte'
+  import Row from './Row.svelte'
+  import Spinner from './Spinner.svelte'
+
+  let rows = $state<HomeRow[] | null>(null)
+  let error = $state('')
+  let focused = $state<Item | null>(null)
+  const shown = $derived(focused ?? rows?.[0]?.items[0] ?? null)
+
+  async function load() {
+    error = ''
+    try {
+      rows = await library.home()
+    } catch (e) {
+      error = (e as Error).message
+      rows = []
+    }
+  }
+
+  // Refresh when coming back to the app so progress and Next Up stay current.
+  onMount(() => {
+    load()
+    const onVisible = () => document.visibilityState === 'visible' && load()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  })
+
+  /** Continue Watching and Next Up play directly; everything else opens its page. */
+  function select(row: HomeRow, item: Item) {
+    if (row.id === 'resume' || row.id === 'nextup') play(item)
+    else openItem(item)
+  }
+</script>
+
+<Backdrop url={shown?.images.backdrop ?? shown?.images.thumb} />
+
+<div class="feed">
+  <Hero item={shown} />
+
+  <div class="rows">
+    {#if rows === null}
+      <div class="center"><Spinner /></div>
+    {:else if error}
+      <div class="center">
+        <p>{error}</p>
+        <Button label="Try again" onselect={load} />
+      </div>
+    {:else if rows.length === 0}
+      <div class="center"><p>Your library is empty. Add some movies or shows in Jellyfin.</p></div>
+    {:else}
+      {#each rows as row (row.id)}
+        <Row title={row.title}>
+          {#each row.items as it (it.id)}
+            <Card item={it} variant={row.style} onselect={(i) => select(row, i)} onfocus={(i) => (focused = i)} />
+          {/each}
+        </Row>
+      {/each}
+    {/if}
+  </div>
+</div>
+
+<style>
+  .feed {
+    position: relative;
+    height: 100%;
+    display: grid;
+    grid-template-rows: 1fr 520px;
+  }
+  .rows {
+    overflow-y: auto;
+    overflow-x: hidden;
+    scroll-snap-type: y mandatory;
+    scrollbar-width: none;
+    padding-bottom: 600px;
+    box-sizing: border-box;
+  }
+  .center {
+    height: 400px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-dim);
+  }
+</style>

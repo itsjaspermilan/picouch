@@ -33,7 +33,7 @@
     <Avatar {profile} size={160} />
     <h1>Password for {profile.name}</h1>
     <p class="status">
-      {#if busy}<Spinner /> Signing in…{:else if error}<span class="error">{error}</span>{/if}
+      {#if busy}<Spinner /> Signing in…{:else if error}<span class="error">{error}</span>{:else}No password? Just choose Sign in.{/if}
     </p>
   </div>
   <Keyboard bind:value={password} mode="password" submitLabel="Sign in" onsubmit={signIn} />

@@ -58,6 +58,7 @@ func fakeJellyfin(t *testing.T, qcApproved *atomic.Bool) *httptest.Server {
 		_, _ = w.Write([]byte(`{"Id":"` + jasperID + `","Name":"Jasper"}`))
 	})
 	mux.HandleFunc("POST /Sessions/Logout", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	libraryRoutes(mux)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	return ts

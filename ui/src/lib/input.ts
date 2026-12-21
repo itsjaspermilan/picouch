@@ -7,19 +7,26 @@ export type Key =
 /** A handler returns true when it consumed the key. Newest handler runs first. */
 export type KeyHandler = (key: Key) => boolean
 
-const handlers: KeyHandler[] = []
+const handlers: { handler: KeyHandler; owner?: Element }[] = []
 
-export function onKey(handler: KeyHandler): () => void {
-  handlers.push(handler)
+/**
+ * Registers a key handler. With an owner element, the handler only runs while
+ * that element is on the visible screen (not inside an inert, covered screen).
+ */
+export function onKey(handler: KeyHandler, owner?: Element): () => void {
+  const entry = { handler, owner }
+  handlers.push(entry)
   return () => {
-    const i = handlers.lastIndexOf(handler)
+    const i = handlers.lastIndexOf(entry)
     if (i >= 0) handlers.splice(i, 1)
   }
 }
 
 export function dispatchKey(key: Key) {
   for (let i = handlers.length - 1; i >= 0; i--) {
-    if (handlers[i](key)) return
+    const { handler, owner } = handlers[i]
+    if (owner && (!owner.isConnected || owner.closest('[inert]'))) continue
+    if (handler(key)) return
   }
   switch (key) {
     case 'up':

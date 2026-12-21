@@ -63,6 +63,17 @@ class FocusEngine {
     this.options.get(el)?.onFocus?.()
   }
 
+  /** Make `el` the remembered item of its focus group without focusing it, e.g. the episode to resume. */
+  remember(el: HTMLElement) {
+    const group = el.closest<HTMLElement>('[data-focus-group]')
+    if (group) this.groupMemory.set(group, el)
+  }
+
+  /** Whether focus is currently inside `container`. */
+  within(container: Element | null | undefined): boolean {
+    return !!container && !!this.current && container.contains(this.current)
+  }
+
   move(dir: Direction): boolean {
     const from = this.current
     if (!from || !from.isConnected) {

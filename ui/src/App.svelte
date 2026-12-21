@@ -5,6 +5,7 @@
   import { onKey, startInput } from './lib/input'
   import { nav } from './lib/nav.svelte'
   import { session } from './lib/session.svelte'
+  import Toast from './components/Toast.svelte'
   import Home from './screens/Home.svelte'
   import Profiles from './screens/Profiles.svelte'
   import Welcome from './screens/Welcome.svelte'
@@ -20,8 +21,23 @@
         await new Promise((r) => setTimeout(r, 1000))
       }
     }
-    nav.reset(session.status.server ? Profiles : Welcome)
+    nav.reset(await startScreen())
     ready = true
+  }
+
+  /** Like a TV box: come back as whoever was watching last. */
+  async function startScreen() {
+    const status = session.status!
+    if (!status.server) return Welcome
+    if (status.activeProfile) {
+      try {
+        session.profile = await api.activate(status.activeProfile.id)
+        return Home
+      } catch {
+        // Signed out or unreachable: let them pick.
+      }
+    }
+    return Profiles
   }
 
   onMount(() => {
@@ -53,6 +69,8 @@
     <entry.component {...entry.props} />
   </div>
 {/each}
+
+<Toast />
 
 <style>
   .splash {

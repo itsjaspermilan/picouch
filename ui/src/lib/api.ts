@@ -62,3 +62,98 @@ export const api = {
     return 'state' in res ? null : res
   },
 }
+
+export interface Images {
+  poster?: string
+  thumb?: string
+  backdrop?: string
+  logo?: string
+}
+
+export interface Item {
+  id: string
+  type: 'Movie' | 'Series' | 'Season' | 'Episode' | string
+  name: string
+  seriesId?: string
+  seriesName?: string
+  seasonId?: string
+  season?: number
+  episode?: number
+  episodeEnd?: number
+  year?: number
+  premiere?: string
+  endYear?: number
+  status?: string
+  overview?: string
+  tagline?: string
+  genres?: string[]
+  rating?: string
+  score?: number
+  critics?: number
+  runtime?: number
+  childCount?: number
+  unplayed?: number
+  played: boolean
+  favorite: boolean
+  progress?: number
+  position?: number
+  images: Images
+}
+
+export interface Person {
+  id: string
+  name: string
+  role?: string
+  type: string
+  image?: string
+}
+
+export interface ItemDetail extends Item {
+  people?: Person[]
+  studios?: string[]
+  media?: { video?: string; audio?: string[]; subtitles?: string[] }
+  trailers?: string[]
+}
+
+export interface HomeRow {
+  id: string
+  title: string
+  style: 'landscape' | 'poster'
+  items: Item[]
+}
+
+export interface Page {
+  items: Item[]
+  total: number
+}
+
+export type BrowseKind = 'movies' | 'shows'
+export type BrowseSort = 'added' | 'name' | 'year' | 'rating' | 'recent'
+
+export const library = {
+  home: () => request<HomeRow[]>('GET', '/api/home'),
+  browse: (kind: BrowseKind, opts: { sort?: BrowseSort; start?: number; limit?: number; unwatched?: boolean } = {}) => {
+    const q = new URLSearchParams()
+    if (opts.sort) q.set('sort', opts.sort)
+    if (opts.start) q.set('start', String(opts.start))
+    if (opts.limit) q.set('limit', String(opts.limit))
+    if (opts.unwatched) q.set('unwatched', '1')
+    return request<Page>('GET', `/api/browse/${kind}?${q}`)
+  },
+  search: (term: string) => request<Page>('GET', `/api/search?q=${encodeURIComponent(term)}`),
+  item: (id: string) => request<ItemDetail>('GET', `/api/items/${id}`),
+  seasons: (id: string) => request<Item[]>('GET', `/api/items/${id}/seasons`),
+  episodes: (id: string, seasonId?: string) =>
+    request<Item[]>('GET', `/api/items/${id}/episodes${seasonId ? `?season=${seasonId}` : ''}`),
+  nextUp: async (id: string) => (await request<{ item: Item | null }>('GET', `/api/items/${id}/nextup`)).item,
+  personItems: (id: string) => request<Page>('GET', `/api/people/${id}/items`),
+  similar: (id: string) => request<Item[]>('GET', `/api/items/${id}/similar`),
+  setPlayed: (id: string, played: boolean) => request<void>('PUT', `/api/items/${id}/played`, { played }),
+  setFavorite: (id: string, favorite: boolean) => request<void>('PUT', `/api/items/${id}/favorite`, { favorite }),
+}
+
+/** Sized artwork URL; widths are in design pixels (1920-wide canvas). */
+export function img(url: string | undefined, width: number): string | undefined {
+  if (!url) return undefined
+  return `${url}${url.includes('?') ? '&' : '?'}w=${Math.round(width * Math.min(2, window.devicePixelRatio || 1))}`
+}
