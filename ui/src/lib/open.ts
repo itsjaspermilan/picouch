@@ -1,8 +1,7 @@
 import type { Item } from './api'
-import { episodeCode } from './format'
 import { nav } from './nav.svelte'
-import { toast } from './toast.svelte'
 import Detail from '../screens/Detail.svelte'
+import Player from '../screens/Player.svelte'
 
 /** Opens the page for an item. Seasons and episodes open their show, scrolled to them. */
 export function openItem(item: Item) {
@@ -15,8 +14,7 @@ export function openItem(item: Item) {
   nav.push(Detail, { id: item.id })
 }
 
-/** Starts playback. The player arrives in milestone 3. */
+/** Plays an item, resuming where this profile left off unless fromStart. */
 export function play(item: Item, opts: { fromStart?: boolean } = {}) {
-  const what = item.type === 'Episode' ? `${item.seriesName} ${episodeCode(item)}` : item.name
-  toast.show(`${opts.fromStart || !item.position ? 'Play' : 'Resume'} “${what}” — the player is coming soon`)
+  nav.push(Player, { item, fromStart: opts.fromStart ?? false })
 }

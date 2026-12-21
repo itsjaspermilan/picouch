@@ -9,41 +9,42 @@ import (
 
 // Item is the subset of Jellyfin's BaseItemDto that PiCouch uses.
 type Item struct {
-	ID                      string            `json:"Id"`
-	Name                    string            `json:"Name"`
-	Type                    string            `json:"Type"`
-	CollectionType          string            `json:"CollectionType"`
-	Overview                string            `json:"Overview"`
-	Taglines                []string          `json:"Taglines"`
-	Genres                  []string          `json:"Genres"`
-	ProductionYear          int               `json:"ProductionYear"`
-	PremiereDate            string            `json:"PremiereDate"`
-	EndDate                 string            `json:"EndDate"`
-	Status                  string            `json:"Status"`
-	OfficialRating          string            `json:"OfficialRating"`
-	CommunityRating         float64           `json:"CommunityRating"`
-	CriticRating            float64           `json:"CriticRating"`
-	RunTimeTicks            int64             `json:"RunTimeTicks"`
-	IndexNumber             *int              `json:"IndexNumber"`
-	IndexNumberEnd          *int              `json:"IndexNumberEnd"`
-	ParentIndexNumber       *int              `json:"ParentIndexNumber"`
-	SeriesID                string            `json:"SeriesId"`
-	SeriesName              string            `json:"SeriesName"`
-	SeasonID                string            `json:"SeasonId"`
-	SeriesPrimaryImageTag   string            `json:"SeriesPrimaryImageTag"`
-	ChildCount              int               `json:"ChildCount"`
-	ImageTags               map[string]string `json:"ImageTags"`
-	BackdropImageTags       []string          `json:"BackdropImageTags"`
-	ParentBackdropItemID    string            `json:"ParentBackdropItemId"`
-	ParentBackdropImageTags []string          `json:"ParentBackdropImageTags"`
-	ParentLogoItemID        string            `json:"ParentLogoItemId"`
-	ParentLogoImageTag      string            `json:"ParentLogoImageTag"`
-	ParentThumbItemID       string            `json:"ParentThumbItemId"`
-	ParentThumbImageTag     string            `json:"ParentThumbImageTag"`
-	UserData                *UserData         `json:"UserData"`
-	People                  []Person          `json:"People"`
-	Studios                 []NameID          `json:"Studios"`
-	MediaStreams            []MediaStream     `json:"MediaStreams"`
+	ID                      string                              `json:"Id"`
+	Name                    string                              `json:"Name"`
+	Type                    string                              `json:"Type"`
+	CollectionType          string                              `json:"CollectionType"`
+	Overview                string                              `json:"Overview"`
+	Taglines                []string                            `json:"Taglines"`
+	Genres                  []string                            `json:"Genres"`
+	ProductionYear          int                                 `json:"ProductionYear"`
+	PremiereDate            string                              `json:"PremiereDate"`
+	EndDate                 string                              `json:"EndDate"`
+	Status                  string                              `json:"Status"`
+	OfficialRating          string                              `json:"OfficialRating"`
+	CommunityRating         float64                             `json:"CommunityRating"`
+	CriticRating            float64                             `json:"CriticRating"`
+	RunTimeTicks            int64                               `json:"RunTimeTicks"`
+	IndexNumber             *int                                `json:"IndexNumber"`
+	IndexNumberEnd          *int                                `json:"IndexNumberEnd"`
+	ParentIndexNumber       *int                                `json:"ParentIndexNumber"`
+	SeriesID                string                              `json:"SeriesId"`
+	SeriesName              string                              `json:"SeriesName"`
+	SeasonID                string                              `json:"SeasonId"`
+	SeriesPrimaryImageTag   string                              `json:"SeriesPrimaryImageTag"`
+	ChildCount              int                                 `json:"ChildCount"`
+	ImageTags               map[string]string                   `json:"ImageTags"`
+	BackdropImageTags       []string                            `json:"BackdropImageTags"`
+	ParentBackdropItemID    string                              `json:"ParentBackdropItemId"`
+	ParentBackdropImageTags []string                            `json:"ParentBackdropImageTags"`
+	ParentLogoItemID        string                              `json:"ParentLogoItemId"`
+	ParentLogoImageTag      string                              `json:"ParentLogoImageTag"`
+	ParentThumbItemID       string                              `json:"ParentThumbItemId"`
+	ParentThumbImageTag     string                              `json:"ParentThumbImageTag"`
+	UserData                *UserData                           `json:"UserData"`
+	People                  []Person                            `json:"People"`
+	Studios                 []NameID                            `json:"Studios"`
+	MediaStreams            []MediaStream                       `json:"MediaStreams"`
+	Trickplay               map[string]map[string]TrickplayInfo `json:"Trickplay"`
 	RemoteTrailers          []struct {
 		URL string `json:"Url"`
 	} `json:"RemoteTrailers"`
@@ -72,18 +73,23 @@ type NameID struct {
 }
 
 type MediaStream struct {
-	Type          string `json:"Type"`
-	Codec         string `json:"Codec"`
-	Language      string `json:"Language"`
-	DisplayTitle  string `json:"DisplayTitle"`
-	Width         int    `json:"Width"`
-	Height        int    `json:"Height"`
-	Channels      int    `json:"Channels"`
-	VideoRange    string `json:"VideoRange"`
-	IsDefault     bool   `json:"IsDefault"`
-	IsExternal    bool   `json:"IsExternal"`
-	IsForced      bool   `json:"IsForced"`
-	ChannelLayout string `json:"ChannelLayout"`
+	Index                int    `json:"Index"`
+	Type                 string `json:"Type"`
+	Title                string `json:"Title"`
+	DeliveryMethod       string `json:"DeliveryMethod"`
+	DeliveryURL          string `json:"DeliveryUrl"`
+	IsTextSubtitleStream bool   `json:"IsTextSubtitleStream"`
+	Codec                string `json:"Codec"`
+	Language             string `json:"Language"`
+	DisplayTitle         string `json:"DisplayTitle"`
+	Width                int    `json:"Width"`
+	Height               int    `json:"Height"`
+	Channels             int    `json:"Channels"`
+	VideoRange           string `json:"VideoRange"`
+	IsDefault            bool   `json:"IsDefault"`
+	IsExternal           bool   `json:"IsExternal"`
+	IsForced             bool   `json:"IsForced"`
+	ChannelLayout        string `json:"ChannelLayout"`
 }
 
 // ItemsPage is a paged item query result.
@@ -94,6 +100,9 @@ type ItemsPage struct {
 
 // ListFields are the extra fields requested for cards and rows.
 const ListFields = "Overview,Genres,ProductionYear,PremiereDate,ChildCount,Taglines"
+
+// PlayFields are the extra fields the player needs.
+const PlayFields = "Overview,Trickplay,ParentId"
 
 // DetailFields are the extra fields requested for a detail page.
 const DetailFields = ListFields + ",People,Studios,MediaStreams,RemoteTrailers,OfficialRating,CriticRating"
@@ -209,7 +218,11 @@ func (c *Client) Items(ctx context.Context, userID string, iq ItemQuery) (*Items
 
 // Item returns one item with detail fields.
 func (c *Client) Item(ctx context.Context, userID, itemID string) (*Item, error) {
-	q := url.Values{"userId": {userID}, "fields": {DetailFields}}
+	return c.ItemWithFields(ctx, userID, itemID, DetailFields)
+}
+
+func (c *Client) ItemWithFields(ctx context.Context, userID, itemID, fields string) (*Item, error) {
+	q := url.Values{"userId": {userID}, "fields": {fields}}
 	var it Item
 	if err := c.get(ctx, "/Items/"+url.PathEscape(itemID), q, &it); err != nil {
 		return nil, err

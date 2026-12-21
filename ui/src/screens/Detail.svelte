@@ -5,6 +5,7 @@
   import { duration, episodeCode, remaining, years } from '../lib/format'
   import { nav } from '../lib/nav.svelte'
   import { openItem, play } from '../lib/open'
+  import { player } from '../lib/player.svelte'
   import { toast } from '../lib/toast.svelte'
   import Backdrop from '../components/Backdrop.svelte'
   import Button from '../components/Button.svelte'
@@ -121,6 +122,15 @@
 
   onMount(() => {
     load()
+  })
+
+  // Resume points and watched marks change when a video ends.
+  let ended = player.ended
+  $effect(() => {
+    if (player.ended !== ended) {
+      ended = player.ended
+      refresh().catch(() => {})
+    }
   })
 
   const playLabel = $derived.by(() => {

@@ -54,3 +54,19 @@ on `localhost:8099`; the VM forwards that port.
 - Daemon flags go in `/etc/picouch/picouchd.env` as `PICOUCHD_ARGS=...`.
 - Avoid `wtype` in the VM: its virtual keyboard breaks every new Chromium window
   started afterwards (they segfault) until sway is restarted.
+
+## Debugging the player
+
+- `picouchd` runs one mpv in idle mode, with its IPC socket at
+  `$XDG_RUNTIME_DIR/picouch/mpv.sock` (`/run/user/1000/picouch/mpv.sock` in the VM).
+  You can send it commands directly, e.g.
+  `echo '{"command":["seek",1300,"absolute"]}' | socat - /run/user/1000/picouch/mpv.sock`.
+- `GET /api/player` shows the player state; `POST /api/player/play` with
+  `{"id":"…"}` starts playback without the UI.
+- The OSD (scrub bar, menus, Up Next, skip buttons) is drawn by picouchd through
+  mpv overlays, so it doesn't show up in Chromium screenshots. Use
+  `{"command":["screenshot-to-file","/tmp/osd.png","window"]}` on the mpv socket instead.
+- Extra mpv options can go in `/etc/picouch/mpv.conf`; mpv warnings show up in
+  `journalctl --user -u picouchd`.
+- Jellyfin ignores resume points below 5% of the runtime, so stopping early
+  doesn't add an item to Continue Watching.

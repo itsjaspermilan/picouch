@@ -245,6 +245,9 @@ func (s *Server) userClient() (*jellyfin.Client, string, error) {
 	return jellyfin.New(st.Server.URL, s.device()).WithToken(p.Token), p.UserID, nil
 }
 
+// UserClient is userClient for the player, which runs outside any request.
+func (s *Server) UserClient() (*jellyfin.Client, string, error) { return s.userClient() }
+
 // withUser runs fn as the active profile and maps errors to responses.
 func (s *Server) withUser(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, jf *jellyfin.Client, userID string) (any, error)) {
 	jf, userID, err := s.userClient()

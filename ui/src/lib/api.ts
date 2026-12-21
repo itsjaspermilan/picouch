@@ -152,6 +152,22 @@ export const library = {
   setFavorite: (id: string, favorite: boolean) => request<void>('PUT', `/api/items/${id}/favorite`, { favorite }),
 }
 
+export interface PlayerState {
+  state: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
+  itemId?: string
+  title?: string
+  position: number
+  duration: number
+  error?: string
+}
+
+export const playback = {
+  state: () => request<PlayerState>('GET', '/api/player'),
+  play: (id: string, fromStart = false) => request<void>('POST', '/api/player/play', { id, fromStart }),
+  stop: () => request<void>('POST', '/api/player/stop'),
+  key: (key: string) => request<void>('POST', '/api/player/key', { key }),
+}
+
 /** Sized artwork URL; widths are in design pixels (1920-wide canvas). */
 export function img(url: string | undefined, width: number): string | undefined {
   if (!url) return undefined

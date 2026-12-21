@@ -26,7 +26,12 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown key")
 		return
 	}
-	s.Hub.Publish(events.Event{Type: "input", Key: req.Key})
+	// While a video is up, the remote drives the player rather than the shell.
+	if s.Player != nil && s.Player.Active() {
+		s.Player.Key(req.Key)
+	} else {
+		s.Hub.Publish(events.Event{Type: "input", Key: req.Key})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

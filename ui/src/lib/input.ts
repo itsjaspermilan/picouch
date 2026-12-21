@@ -73,12 +73,26 @@ export function startInput() {
   connectEvents()
 }
 
+type EventListener = (data: any) => void
+const listeners = new Map<string, Set<EventListener>>()
+
+/** Subscribes to a daemon event type (other than input), e.g. "player". */
+export function onEvent(type: string, fn: EventListener): () => void {
+  if (!listeners.has(type)) listeners.set(type, new Set())
+  listeners.get(type)!.add(fn)
+  return () => listeners.get(type)?.delete(fn)
+}
+
 function connectEvents(retryMs = 500) {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/events`)
-  ws.onopen = () => (retryMs = 500)
+  ws.onopen = () => {
+    retryMs = 500
+    listeners.get('open')?.forEach((fn) => fn(undefined))
+  }
   ws.onmessage = (msg) => {
     const ev = JSON.parse(msg.data)
     if (ev.type === 'input') dispatchKey(ev.key)
+    else listeners.get(ev.type)?.forEach((fn) => fn(ev.data))
   }
   ws.onclose = () => setTimeout(() => connectEvents(Math.min(retryMs * 2, 5000)), retryMs)
 }

@@ -24,6 +24,8 @@ type Options struct {
 	// AllowRemote exposes the full API to other machines. By default only the
 	// status and input endpoints are reachable from the network.
 	AllowRemote bool
+	// Player plays video; nil disables playback.
+	Player Player
 }
 
 type Server struct {
@@ -73,6 +75,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/people/{id}/items", s.personItems)
 	mux.HandleFunc("GET /api/images/{id}/{kind}", s.image)
 
+	mux.HandleFunc("GET /api/player", s.playerState)
+	mux.HandleFunc("POST /api/player/play", s.playerPlay)
+	mux.HandleFunc("POST /api/player/stop", s.playerStop)
+	mux.HandleFunc("POST /api/player/key", s.playerKey)
+
 	mux.Handle("GET /", http.FileServerFS(s.UI))
 	return s.guardRemote(mux)
 }
@@ -80,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 var remoteAllowed = map[string]bool{
 	"GET /api/status": true,
 	"POST /api/input": true,
+	"GET /api/player": true,
 }
 
 func (s *Server) guardRemote(next http.Handler) http.Handler {

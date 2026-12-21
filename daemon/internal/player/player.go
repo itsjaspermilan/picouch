@@ -1,0 +1,1348 @@
+// Package player drives mpv for video playback: it asks Jellyfin how to play
+// an item, reports progress back, and draws PiCouch's own on-screen display.
+package player
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/itsjaspermilan/picouch/daemon/internal/events"
+	"github.com/itsjaspermilan/picouch/daemon/internal/jellyfin"
+	"github.com/itsjaspermilan/picouch/daemon/internal/mpv"
+)
+
+const (
+	maxBitrate      = 120_000_000
+	osdTimeout      = 4 * time.Second
+	scrubCommit     = 1200 * time.Millisecond
+	reportInterval  = 10 * time.Second
+	upNextCountdown = 15.0 // seconds of media time
+	maxAutoplays    = 3    // episodes in a row without a key press
+	commandTimeout  = 5 * time.Second
+)
+
+type Options struct {
+	// Client returns a Jellyfin client and user ID for the active profile.
+	Client     func() (*jellyfin.Client, string, error)
+	Hub        *events.Hub
+	RuntimeDir string
+	MPVPath    string
+	Log        *slog.Logger
+
+	launch func(ctx context.Context) (conn, error)
+	now    func() time.Time
+}
+
+// State is what the shell knows about playback.
+type State struct {
+	State    string  `json:"state"` // idle, loading, playing, paused or error
+	ItemID   string  `json:"itemId,omitempty"`
+	Title    string  `json:"title,omitempty"`
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+	Error    string  `json:"error,omitempty"`
+}
+
+type Player struct {
+	opts Options
+	cmds chan func()
+	quit chan struct{}
+
+	reports chan func(context.Context) error
+
+	smu   sync.Mutex
+	state State
+
+	pmu  sync.Mutex
+	live conn
+
+	// Everything below is owned by the Run goroutine.
+	gen       int
+	s         *session
+	autoplays int
+	osdW      float64
+	osdH      float64
+	lastASS   string
+	overlays  map[int]string // overlay id → content key
+}
+
+type session struct {
+	gen         int
+	jf          *jellyfin.Client
+	userID      string
+	item        *jellyfin.Item
+	src         jellyfin.MediaSource
+	playSession string
+	method      string
+	url         string
+	start       float64
+	audio, sub  int // Jellyfin stream indexes; -1 is none
+	title, ctx  string
+
+	segments  []jellyfin.Segment
+	next      *jellyfin.Item
+	nextImage image.Image
+	trick     *trickplay
+	tiles     map[int]image.Image
+	fetching  map[int]bool
+
+	entryID    int64
+	started    bool
+	loaded     bool
+	pos, dur   float64
+	paused     bool
+	buffering  bool
+	lastReport time.Time
+
+	osdUntil     time.Time
+	msg          string
+	msgUntil     time.Time
+	scrub        *float64
+	scrubPresses int
+	lastScrubKey time.Time
+	menu         *menuView
+	menuTracks   [2][]track
+	skipped      map[int]bool
+	upNextFrom   float64 // position when the Up Next card appeared; 0 when hidden
+	upNextClosed bool
+}
+
+func New(opts Options) *Player {
+	if opts.Log == nil {
+		opts.Log = slog.Default()
+	}
+	if opts.MPVPath == "" {
+		opts.MPVPath = "mpv"
+	}
+	if opts.RuntimeDir == "" {
+		opts.RuntimeDir = os.TempDir()
+	}
+	if opts.now == nil {
+		opts.now = time.Now
+	}
+	if opts.launch == nil {
+		opts.launch = func(ctx context.Context) (conn, error) {
+			return launchMPV(ctx, opts.MPVPath, opts.RuntimeDir, opts.Log)
+		}
+	}
+	return &Player{
+		opts:     opts,
+		cmds:     make(chan func(), 64),
+		quit:     make(chan struct{}),
+		reports:  make(chan func(context.Context) error, 64),
+		state:    State{State: "idle"},
+		overlays: map[int]string{},
+	}
+}
+
+// Run owns the player until ctx ends, then stops playback and closes mpv.
+func (p *Player) Run(ctx context.Context) {
+	reported := make(chan struct{})
+	go func() {
+		p.reporter()
+		close(reported)
+	}()
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			p.stop()
+			close(p.quit)
+			p.pmu.Lock()
+			if p.live != nil {
+				_ = p.live.Close()
+			}
+			p.pmu.Unlock()
+			close(p.reports)
+			// Let Jellyfin hear where playback stopped.
+			select {
+			case <-reported:
+			case <-time.After(3 * time.Second):
+			}
+			return
+		case f := <-p.cmds:
+			f()
+		case <-tick.C:
+			p.tick()
+		}
+	}
+}
+
+func (p *Player) post(f func()) {
+	select {
+	case p.cmds <- f:
+	case <-p.quit:
+	}
+}
+
+// State returns the current playback state.
+func (p *Player) State() State {
+	p.smu.Lock()
+	defer p.smu.Unlock()
+	return p.state
+}
+
+// Active reports whether the player owns the screen (and so the remote).
+func (p *Player) Active() bool {
+	return p.State().State != "idle"
+}
+
+// Play starts an item, resuming where the profile left off unless fromStart.
+func (p *Player) Play(id string, fromStart bool) error {
+	jf, userID, err := p.opts.Client()
+	if err != nil {
+		return err
+	}
+	p.post(func() { p.begin(jf, userID, id, fromStart, nil) })
+	return nil
+}
+
+func (p *Player) Stop() { p.post(p.stop) }
+
+// Key handles a remote key while the player is active.
+func (p *Player) Key(key string) { p.post(func() { p.key(key) }) }
+
+func (p *Player) setState(st State) {
+	p.smu.Lock()
+	changed := p.state.State != st.State || p.state.ItemID != st.ItemID || p.state.Error != st.Error
+	p.state = st
+	p.smu.Unlock()
+	if changed && p.opts.Hub != nil {
+		p.opts.Hub.Publish(events.Event{Type: "player", Data: st})
+	}
+}
+
+func (p *Player) cmdCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), commandTimeout)
+}
+
+func (p *Player) command(args ...any) (json.RawMessage, error) {
+	c := p.conn()
+	if c == nil {
+		return nil, mpv.ErrClosed
+	}
+	ctx, cancel := p.cmdCtx()
+	defer cancel()
+	res, err := c.Command(ctx, args...)
+	if err != nil {
+		p.opts.Log.Debug("mpv command failed", "cmd", args[0], "err", err)
+	}
+	return res, err
+}
+
+// --- mpv process -----------------------------------------------------------
+
+func (p *Player) conn() conn {
+	p.pmu.Lock()
+	defer p.pmu.Unlock()
+	return p.live
+}
+
+var observed = []string{"pause", "duration", "paused-for-cache", "osd-dimensions"}
+
+func (p *Player) ensureMPV(ctx context.Context) (conn, error) {
+	p.pmu.Lock()
+	if p.live != nil {
+		select {
+		case <-p.live.Done():
+			p.live = nil
+		default:
+			c := p.live
+			p.pmu.Unlock()
+			return c, nil
+		}
+	}
+	c, err := p.opts.launch(ctx)
+	if err == nil {
+		for i, name := range observed {
+			if _, err = c.Command(ctx, "observe_property", i+1, name); err != nil {
+				_ = c.Close()
+				break
+			}
+		}
+	}
+	if err != nil {
+		p.pmu.Unlock()
+		return nil, err
+	}
+	p.live = c
+	p.pmu.Unlock()
+
+	// Posting while holding pmu could deadlock with the loop.
+	p.post(func() {
+		p.osdW, p.osdH, p.lastASS = 0, 0, ""
+		p.overlays = map[int]string{}
+	})
+	go p.forward(c)
+	return c, nil
+}
+
+func (p *Player) forward(c conn) {
+	for {
+		select {
+		case ev, ok := <-c.Events():
+			if !ok { // the connection is gone and every event has been delivered
+				p.post(func() { p.onExit(c) })
+				return
+			}
+			p.post(func() {
+				if p.conn() == c {
+					p.onEvent(ev)
+				}
+			})
+		case <-p.quit:
+			return
+		}
+	}
+}
+
+func (p *Player) onExit(c conn) {
+	p.pmu.Lock()
+	if p.live == c {
+		p.live = nil
+	}
+	p.pmu.Unlock()
+	if p.s != nil {
+		p.fail("The player stopped unexpectedly")
+	}
+}
+
+// --- starting and stopping -------------------------------------------------
+
+type restart struct {
+	at         float64
+	audio, sub int
+}
+
+func (p *Player) begin(jf *jellyfin.Client, userID, id string, fromStart bool, rs *restart) {
+	if p.s != nil {
+		p.endSession(p.s, false)
+		p.s = nil
+	}
+	p.gen++
+	gen := p.gen
+	p.setState(State{State: "loading", ItemID: id})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s, err := p.prepare(ctx, jf, userID, id, fromStart, rs)
+		if err == nil {
+			_, err = p.ensureMPV(ctx)
+		}
+		p.post(func() {
+			if gen != p.gen {
+				return
+			}
+			if err != nil {
+				p.opts.Log.Warn("cannot play", "item", id, "err", err)
+				p.fail(friendlyError(err))
+				return
+			}
+			s.gen = gen
+			p.s = s
+			p.load()
+		})
+	}()
+}
+
+func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id string, fromStart bool, rs *restart) (*session, error) {
+	item, err := jf.ItemWithFields(ctx, userID, id, jellyfin.PlayFields)
+	if err != nil {
+		return nil, err
+	}
+	start := 0.0
+	switch {
+	case rs != nil:
+		start = rs.at
+	case !fromStart && item.UserData != nil && !item.UserData.Played:
+		start = float64(item.UserData.PlaybackPositionTicks) / 1e7
+	}
+	req := jellyfin.PlaybackInfoRequest{
+		UserID:               userID,
+		MaxStreamingBitrate:  maxBitrate,
+		StartTimeTicks:       int64(start * 1e7),
+		DeviceProfile:        jellyfin.PiProfile(maxBitrate),
+		EnableDirectPlay:     true,
+		EnableDirectStream:   true,
+		EnableTranscoding:    true,
+		AllowVideoStreamCopy: true,
+		AllowAudioStreamCopy: true,
+		AutoOpenLiveStream:   true,
+	}
+	if rs != nil {
+		req.AudioStreamIndex = &rs.audio
+		req.SubtitleStreamIndex = &rs.sub
+	}
+	info, err := jf.PlaybackInfo(ctx, id, req)
+	if err != nil {
+		return nil, err
+	}
+	switch info.ErrorCode {
+	case "":
+	case "NotAllowed":
+		return nil, userError("You're not allowed to play this")
+	case "NoCompatibleStream":
+		return nil, userError("This video can't be played on this device")
+	default:
+		return nil, userError("Jellyfin can't play this right now (" + info.ErrorCode + ")")
+	}
+	if len(info.MediaSources) == 0 {
+		return nil, userError("There's nothing to play")
+	}
+	src := info.MediaSources[0]
+	s := &session{
+		jf: jf, userID: userID, item: item, src: src,
+		playSession: info.PlaySessionID, start: start,
+		audio: -1, sub: -1,
+		tiles: map[int]image.Image{}, fetching: map[int]bool{}, skipped: map[int]bool{},
+		dur: float64(item.RunTimeTicks) / 1e7,
+	}
+	switch {
+	case src.SupportsDirectPlay:
+		s.method = "DirectPlay"
+		s.url = jf.StreamURL(id, src, info.PlaySessionID)
+	case src.TranscodingURL != "":
+		s.method = "Transcode"
+		s.url = jf.ServerURL(src.TranscodingURL)
+	default:
+		return nil, userError("This video can't be played on this device")
+	}
+	if rs != nil {
+		s.audio, s.sub = rs.audio, rs.sub
+	} else {
+		if src.DefaultAudioStreamIndex != nil {
+			s.audio = *src.DefaultAudioStreamIndex
+		} else if a := tracksOf(src, "Audio"); len(a) > 0 {
+			s.audio = a[0].Index
+		}
+		if src.DefaultSubtitleStreamIndex != nil {
+			s.sub = *src.DefaultSubtitleStreamIndex
+		}
+	}
+	s.trick = pickTrickplay(item, src.ID)
+	s.title, s.ctx = describe(item)
+	return s, nil
+}
+
+func describe(it *jellyfin.Item) (title, context string) {
+	if it.Type == "Episode" {
+		parts := []string{}
+		if it.SeriesName != "" {
+			parts = append(parts, it.SeriesName)
+		}
+		if code := episodeCode(it); code != "" {
+			parts = append(parts, code)
+		}
+		return it.Name, strings.Join(parts, " · ")
+	}
+	var parts []string
+	if it.ProductionYear > 0 {
+		parts = append(parts, strconv.Itoa(it.ProductionYear))
+	}
+	if it.OfficialRating != "" {
+		parts = append(parts, it.OfficialRating)
+	}
+	return it.Name, strings.Join(parts, " · ")
+}
+
+func episodeCode(it *jellyfin.Item) string {
+	var parts []string
+	if it.ParentIndexNumber != nil {
+		parts = append(parts, "S"+strconv.Itoa(*it.ParentIndexNumber))
+	}
+	if it.IndexNumber != nil {
+		parts = append(parts, "E"+strconv.Itoa(*it.IndexNumber))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// load hands the prepared session to mpv.
+func (p *Player) load() {
+	s := p.s
+	opts := []string{"start=" + strconv.FormatFloat(s.start, 'f', 3, 64)}
+	if s.method == "DirectPlay" {
+		if id := mpvTrackID(s.src, s.audio); id > 0 {
+			opts = append(opts, "aid="+strconv.Itoa(id))
+		}
+		if id := mpvTrackID(s.src, s.sub); id > 0 {
+			opts = append(opts, "sid="+strconv.Itoa(id))
+		} else {
+			opts = append(opts, "sid=no")
+		}
+	}
+	opts = append(opts, "force-media-title="+optValue(s.title))
+	res, err := p.command("loadfile", s.url, "replace", -1, strings.Join(opts, ","))
+	if err != nil {
+		p.fail("The player couldn't open this video")
+		return
+	}
+	var r struct {
+		EntryID int64 `json:"playlist_entry_id"`
+	}
+	_ = json.Unmarshal(res, &r)
+	s.entryID = r.EntryID
+	go p.fetchExtras(s)
+}
+
+// optValue quotes a loadfile option value so commas can't split it.
+func optValue(v string) string {
+	return "%" + strconv.Itoa(len(v)) + "%" + v
+}
+
+// fetchExtras loads what playback can start without: segments and Up Next.
+func (p *Player) fetchExtras(s *session) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	segs, err := s.jf.Segments(ctx, s.item.ID)
+	if err != nil {
+		p.opts.Log.Debug("no media segments", "err", err)
+	}
+	var next *jellyfin.Item
+	var img image.Image
+	if s.item.Type == "Episode" && s.item.SeriesID != "" {
+		next, err = s.jf.NextEpisode(ctx, s.userID, s.item.SeriesID, s.item.ID)
+		if err != nil {
+			p.opts.Log.Debug("no next episode", "err", err)
+		}
+		if next != nil {
+			if data, err := s.jf.ImageJPEG(ctx, next.ID, "Primary", 480, 270); err == nil {
+				img, _ = decodeJPEG(data)
+			}
+		}
+	}
+	p.post(func() {
+		s.segments, s.next, s.nextImage = segs, next, img
+	})
+}
+
+// endSession reports the end of playback to Jellyfin and clears the OSD.
+func (p *Player) endSession(s *session, failed bool) {
+	if s.loaded {
+		r := p.reportBody(s)
+		r.Failed = failed
+		p.report(func(ctx context.Context) error { return s.jf.ReportStopped(ctx, r) })
+	}
+	if s.method == "Transcode" {
+		id := s.playSession
+		p.report(func(ctx context.Context) error { return s.jf.StopEncoding(ctx, id) })
+	}
+	p.clearOSD()
+}
+
+func (p *Player) stop() {
+	p.gen++
+	last := p.State().ItemID
+	if s := p.s; s != nil {
+		p.endSession(s, false)
+		p.s = nil
+	}
+	if p.conn() != nil {
+		_, _ = p.command("stop")
+	}
+	p.setState(State{State: "idle", ItemID: last})
+}
+
+func (p *Player) fail(msg string) {
+	p.gen++
+	last := p.State().ItemID
+	if s := p.s; s != nil {
+		p.endSession(s, true)
+		p.s = nil
+	}
+	if p.conn() != nil {
+		_, _ = p.command("stop")
+	}
+	p.setState(State{State: "error", ItemID: last, Error: msg})
+}
+
+type userError string
+
+func (e userError) Error() string { return string(e) }
+
+func friendlyError(err error) string {
+	var ue userError
+	if errors.As(err, &ue) {
+		return string(ue)
+	}
+	if jellyfin.IsUnauthorized(err) {
+		return "Jellyfin signed this profile out. Choose the profile again."
+	}
+	var api *jellyfin.APIError
+	if errors.As(err, &api) {
+		return "Jellyfin couldn't start this video"
+	}
+	if strings.Contains(err.Error(), "mpv") {
+		return "The video player couldn't start"
+	}
+	return "Couldn't reach Jellyfin"
+}
+
+// --- mpv events ------------------------------------------------------------
+
+func (p *Player) onEvent(ev mpv.Event) {
+	s := p.s
+	switch ev.Event {
+	case "property-change":
+		p.onProperty(ev)
+	case "client-message":
+		if len(ev.Args) == 2 && ev.Args[0] == "picouch-key" {
+			p.key(ev.Args[1])
+		}
+	case "start-file":
+		if s != nil && ev.EntryID == s.entryID {
+			s.started = true
+		}
+	case "file-loaded":
+		if s == nil || !s.started || s.loaded {
+			return
+		}
+		s.loaded = true
+		s.pos = s.start
+		s.osdUntil = p.opts.now().Add(osdTimeout)
+		p.publishPlaying()
+		r := p.reportBody(s)
+		p.report(func(ctx context.Context) error { return s.jf.ReportStart(ctx, r) })
+		s.lastReport = p.opts.now()
+		if url, ok := externalSub(s.src, s.sub, s.method == "DirectPlay"); ok {
+			p.addExternalSub(url)
+		}
+		p.redraw()
+	case "end-file":
+		if s == nil || ev.EntryID != s.entryID {
+			return
+		}
+		switch ev.Reason {
+		case "eof":
+			p.onEOF()
+		case "error":
+			p.opts.Log.Warn("playback failed", "item", s.item.ID, "err", ev.FileError)
+			p.fail("This video couldn't be played")
+		}
+	}
+}
+
+func (p *Player) onProperty(ev mpv.Event) {
+	s := p.s
+	switch ev.Name {
+	case "osd-dimensions":
+		var d struct{ W, H float64 }
+		if json.Unmarshal(ev.Data, &d) == nil && d.W > 0 && d.H > 0 && (d.W != p.osdW || d.H != p.osdH) {
+			p.osdW, p.osdH = d.W, d.H
+			p.overlays = map[int]string{}
+			p.removeOverlays()
+			p.redraw()
+		}
+	case "pause":
+		if s == nil {
+			return
+		}
+		var v bool
+		_ = json.Unmarshal(ev.Data, &v)
+		if v == s.paused {
+			return
+		}
+		s.paused = v
+		if s.loaded {
+			p.publishPlaying()
+			name := "Unpause"
+			if v {
+				name = "Pause"
+			}
+			p.reportProgress(name)
+			p.redraw()
+		}
+	case "duration":
+		if s == nil {
+			return
+		}
+		var v float64
+		if json.Unmarshal(ev.Data, &v) == nil && v > 0 {
+			s.dur = v
+		}
+	case "paused-for-cache":
+		if s == nil {
+			return
+		}
+		var v bool
+		_ = json.Unmarshal(ev.Data, &v)
+		s.buffering = v
+		p.redraw()
+	}
+}
+
+func (p *Player) publishPlaying() {
+	s := p.s
+	st := "playing"
+	if s.paused {
+		st = "paused"
+	}
+	p.setState(State{State: st, ItemID: s.item.ID, Title: s.title, Position: s.pos, Duration: s.dur})
+}
+
+func (p *Player) onEOF() {
+	s := p.s
+	if s.next != nil && !s.upNextClosed && p.autoplays < maxAutoplays {
+		p.playNext(true)
+		return
+	}
+	p.stop()
+}
+
+func (p *Player) playNext(auto bool) {
+	s := p.s
+	if auto {
+		p.autoplays++
+	} else {
+		p.autoplays = 0
+	}
+	p.begin(s.jf, s.userID, s.next.ID, false, nil)
+}
+
+// --- periodic work ---------------------------------------------------------
+
+func (p *Player) tick() {
+	s := p.s
+	if s == nil || !s.loaded {
+		return
+	}
+	var pos float64
+	if c := p.conn(); c != nil {
+		ctx, cancel := p.cmdCtx()
+		if res, err := c.Command(ctx, "get_property", "time-pos"); err == nil && json.Unmarshal(res, &pos) == nil {
+			s.pos = pos
+		}
+		cancel()
+	}
+	p.smu.Lock()
+	p.state.Position, p.state.Duration = s.pos, s.dur
+	p.smu.Unlock()
+
+	now := p.opts.now()
+	if s.scrub != nil && now.Sub(s.lastScrubKey) >= scrubCommit {
+		p.commitScrub()
+	}
+	if now.Sub(s.lastReport) >= reportInterval {
+		p.reportProgress("TimeUpdate")
+	}
+	if p.updateUpNext() {
+		return
+	}
+	p.redraw()
+}
+
+// upNextAt is the position where the Up Next card appears.
+func (s *session) upNextAt() float64 {
+	for _, seg := range s.segments {
+		if seg.Type == "Outro" {
+			if at := float64(seg.StartTicks) / 1e7; at > s.dur*0.5 {
+				return at
+			}
+		}
+	}
+	if s.dur > 600 {
+		return s.dur - 30
+	}
+	return s.dur - 15
+}
+
+// updateUpNext shows, hides and fires the Up Next countdown. It reports
+// whether the next episode was started.
+func (p *Player) updateUpNext() bool {
+	s := p.s
+	if s.next == nil || s.upNextClosed || p.autoplays >= maxAutoplays || s.dur <= 0 {
+		s.upNextFrom = 0
+		return false
+	}
+	at := s.upNextAt()
+	switch {
+	case s.pos < at-1:
+		s.upNextFrom = 0
+	case s.upNextFrom == 0 && s.pos >= at:
+		s.upNextFrom = s.pos
+	}
+	if s.upNextFrom > 0 && s.scrub == nil && s.pos >= s.upNextDeadline()-0.25 && s.upNextDeadline() < s.dur-0.5 {
+		p.playNext(true)
+		return true
+	}
+	return false
+}
+
+func (s *session) upNextDeadline() float64 {
+	return math.Min(s.upNextFrom+upNextCountdown, s.dur)
+}
+
+// skipSegment returns the segment the viewer can skip right now.
+func (s *session) skipSegment() (int, string) {
+	for i, seg := range s.segments {
+		label := ""
+		switch seg.Type {
+		case "Intro":
+			label = "Skip Intro"
+		case "Recap":
+			label = "Skip Recap"
+		case "Preview":
+			label = "Skip Preview"
+		case "Commercial":
+			label = "Skip Ad"
+		case "Outro":
+			if s.next == nil {
+				label = "Skip Credits"
+			}
+		}
+		start, end := float64(seg.StartTicks)/1e7, float64(seg.EndTicks)/1e7
+		if label != "" && !s.skipped[i] && s.pos >= start && s.pos < end-1 {
+			return i, label
+		}
+	}
+	return -1, ""
+}
+
+// --- reporting -------------------------------------------------------------
+
+func (p *Player) reportBody(s *session) jellyfin.PlaybackReport {
+	r := jellyfin.PlaybackReport{
+		ItemID:        s.item.ID,
+		MediaSourceID: s.src.ID,
+		PlaySessionID: s.playSession,
+		LiveStreamID:  s.src.LiveStreamID,
+		PositionTicks: int64(s.pos * 1e7),
+		IsPaused:      s.paused,
+		CanSeek:       true,
+		PlayMethod:    s.method,
+	}
+	sub := s.sub
+	r.SubtitleStreamIndex = &sub
+	if s.audio >= 0 {
+		audio := s.audio
+		r.AudioStreamIndex = &audio
+	}
+	return r
+}
+
+func (p *Player) reportProgress(event string) {
+	s := p.s
+	if s == nil || !s.loaded {
+		return
+	}
+	r := p.reportBody(s)
+	r.EventName = event
+	s.lastReport = p.opts.now()
+	p.report(func(ctx context.Context) error { return s.jf.ReportProgress(ctx, r) })
+}
+
+func (p *Player) report(f func(context.Context) error) {
+	select {
+	case p.reports <- f:
+	default:
+		p.opts.Log.Warn("dropping a Jellyfin playback report")
+	}
+}
+
+// reporter sends reports one at a time so Jellyfin sees them in order.
+func (p *Player) reporter() {
+	for f := range p.reports {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := f(ctx); err != nil {
+			p.opts.Log.Warn("playback report failed", "err", err)
+		}
+		cancel()
+	}
+}
+
+// --- keys ------------------------------------------------------------------
+
+func (p *Player) key(k string) {
+	s := p.s
+	if s == nil || !s.loaded {
+		switch k {
+		case "back", "stop":
+			p.stop()
+		case "home":
+			p.stop()
+			p.publishHome()
+		}
+		return
+	}
+	p.autoplays = 0
+	now := p.opts.now()
+	switch k {
+	case "home":
+		p.stop()
+		p.publishHome()
+		return
+	case "stop":
+		p.stop()
+		return
+	case "playpause":
+		p.togglePause()
+	case "next":
+		if s.next != nil {
+			p.playNext(false)
+			return
+		}
+	case "previous":
+		p.seek(0)
+	case "menu":
+		if s.menu != nil {
+			s.menu = nil
+		} else {
+			p.openMenu()
+		}
+	default:
+		if p.navKey(s, k, now) {
+			return
+		}
+	}
+	p.redraw()
+}
+
+// navKey handles the arrows, select and back. It reports whether playback ended.
+func (p *Player) navKey(s *session, k string, now time.Time) bool {
+	if s.menu != nil {
+		p.menuKey(s, k)
+		return false
+	}
+	if s.scrub != nil {
+		switch k {
+		case "left":
+			p.scrubBy(-1)
+		case "right":
+			p.scrubBy(1)
+		case "select":
+			p.commitScrub()
+		case "back", "up", "down":
+			s.scrub = nil
+			s.osdUntil = now.Add(osdTimeout)
+		}
+		return false
+	}
+	skip, _ := s.skipSegment()
+	upNext := s.upNextFrom > 0
+	osd := s.paused || now.Before(s.osdUntil)
+	switch k {
+	case "select":
+		switch {
+		case skip >= 0:
+			s.skipped[skip] = true
+			p.seek(float64(s.segments[skip].EndTicks) / 1e7)
+		case upNext:
+			p.playNext(false)
+			return true
+		default:
+			p.togglePause()
+		}
+	case "left":
+		p.scrubBy(-1)
+	case "right":
+		p.scrubBy(1)
+	case "up":
+		s.osdUntil = now.Add(osdTimeout)
+	case "down":
+		p.openMenu()
+	case "back":
+		switch {
+		case upNext:
+			s.upNextClosed = true
+			s.upNextFrom = 0
+		case skip >= 0 && !osd:
+			s.skipped[skip] = true
+		case osd && !s.paused:
+			s.osdUntil = time.Time{}
+		default:
+			p.stop()
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Player) publishHome() {
+	if p.opts.Hub != nil {
+		p.opts.Hub.Publish(events.Event{Type: "input", Key: "home"})
+	}
+}
+
+func (p *Player) togglePause() {
+	s := p.s
+	_, _ = p.command("set_property", "pause", !s.paused)
+	s.osdUntil = p.opts.now().Add(osdTimeout)
+}
+
+func (p *Player) seek(to float64) {
+	s := p.s
+	to = math.Max(0, to)
+	if s.dur > 0 {
+		to = math.Min(to, s.dur)
+	}
+	_, _ = p.command("seek", to, "absolute")
+	s.pos = to
+	s.lastReport = time.Time{} // report the new position on the next tick
+}
+
+func (p *Player) scrubBy(dir float64) {
+	s := p.s
+	now := p.opts.now()
+	if s.scrub == nil {
+		v := s.pos
+		s.scrub = &v
+		s.scrubPresses = 0
+	}
+	if now.Sub(s.lastScrubKey) > 700*time.Millisecond {
+		s.scrubPresses = 0
+	}
+	s.scrubPresses++
+	s.lastScrubKey = now
+	v := *s.scrub + dir*scrubStep(s.scrubPresses)
+	v = math.Max(0, v)
+	if s.dur > 0 {
+		v = math.Min(v, math.Max(0, s.dur-1))
+	}
+	s.scrub = &v
+}
+
+// scrubStep accelerates while a direction is held or pressed repeatedly.
+func scrubStep(presses int) float64 {
+	switch {
+	case presses > 12:
+		return 60
+	case presses > 4:
+		return 30
+	default:
+		return 10
+	}
+}
+
+func (p *Player) commitScrub() {
+	s := p.s
+	to := *s.scrub
+	s.scrub = nil
+	p.seek(to)
+	s.osdUntil = p.opts.now().Add(osdTimeout)
+}
+
+func (p *Player) openMenu() {
+	s := p.s
+	audio, subs := tracksOf(s.src, "Audio"), tracksOf(s.src, "Subtitle")
+	s.menuTracks = [2][]track{audio, subs}
+	m := &menuView{Col: 1}
+	for i, list := range s.menuTracks {
+		cur := s.audio
+		title := "Audio"
+		if i == 1 {
+			cur, title = s.sub, "Subtitles"
+		}
+		col := menuColumn{Title: title, Selected: -1}
+		for j, t := range list {
+			col.Items = append(col.Items, t.Label)
+			if t.Index == cur {
+				col.Selected, col.Row = j, j
+			}
+		}
+		m.Columns = append(m.Columns, col)
+	}
+	if len(audio) == 0 {
+		m.Columns, s.menuTracks = m.Columns[1:], [2][]track{subs}
+		m.Col = 0
+	}
+	s.menu = m
+	s.osdUntil = time.Time{}
+}
+
+func (p *Player) menuKey(s *session, k string) {
+	m := s.menu
+	col := &m.Columns[m.Col]
+	switch k {
+	case "up":
+		if col.Row == 0 {
+			s.menu = nil
+			return
+		}
+		col.Row--
+	case "down":
+		col.Row = min(col.Row+1, len(col.Items)-1)
+	case "left":
+		m.Col = max(0, m.Col-1)
+	case "right":
+		m.Col = min(len(m.Columns)-1, m.Col+1)
+	case "back":
+		s.menu = nil
+	case "select":
+		if col.Row < 0 || col.Row >= len(s.menuTracks[m.Col]) {
+			return
+		}
+		t := s.menuTracks[m.Col][col.Row]
+		s.menu = nil
+		if col.Title == "Audio" {
+			p.setAudio(t)
+		} else {
+			p.setSub(t)
+		}
+	}
+}
+
+func (p *Player) flash(msg string) {
+	s := p.s
+	s.msg, s.msgUntil = msg, p.opts.now().Add(2500*time.Millisecond)
+}
+
+func (p *Player) setAudio(t track) {
+	s := p.s
+	if t.Index == s.audio {
+		return
+	}
+	s.audio = t.Index
+	p.flash("Audio: " + t.Label)
+	if s.method != "DirectPlay" {
+		p.restart()
+		return
+	}
+	if id := mpvTrackID(s.src, t.Index); id > 0 {
+		_, _ = p.command("set_property", "aid", id)
+	}
+	p.reportProgress("AudioTrackChange")
+}
+
+func (p *Player) setSub(t track) {
+	s := p.s
+	if t.Index == s.sub {
+		return
+	}
+	s.sub = t.Index
+	if t.Index < 0 {
+		p.flash("Subtitles off")
+		_, _ = p.command("set_property", "sid", "no")
+		p.reportProgress("SubtitleTrackChange")
+		return
+	}
+	p.flash("Subtitles: " + t.Label)
+	direct := s.method == "DirectPlay"
+	switch url, ext := externalSub(s.src, t.Index, direct); {
+	case ext:
+		p.addExternalSub(url)
+	case direct:
+		if id := mpvTrackID(s.src, t.Index); id > 0 {
+			_, _ = p.command("set_property", "sid", id)
+		}
+	default:
+		p.restart()
+		return
+	}
+	p.reportProgress("SubtitleTrackChange")
+}
+
+// restart reopens a transcode with new stream choices at the current position.
+func (p *Player) restart() {
+	s := p.s
+	rs := &restart{at: s.pos, audio: s.audio, sub: s.sub}
+	p.begin(s.jf, s.userID, s.item.ID, false, rs)
+}
+
+// addExternalSub selects a subtitle file, loading it into mpv the first time.
+func (p *Player) addExternalSub(rel string) {
+	s := p.s
+	url := s.jf.ServerURL(rel)
+	c := p.conn()
+	if c == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var tracks []struct {
+			ID       int    `json:"id"`
+			Type     string `json:"type"`
+			External string `json:"external-filename"`
+		}
+		if res, err := c.Command(ctx, "get_property", "track-list"); err == nil {
+			_ = json.Unmarshal(res, &tracks)
+		}
+		for _, t := range tracks {
+			if t.Type == "sub" && t.External == url {
+				_, _ = c.Command(ctx, "set_property", "sid", t.ID)
+				return
+			}
+		}
+		if _, err := c.Command(ctx, "sub-add", url, "select"); err != nil {
+			p.opts.Log.Warn("cannot load subtitles", "err", err)
+		}
+	}()
+}
+
+// --- drawing ---------------------------------------------------------------
+
+func (p *Player) view() view {
+	s := p.s
+	now := p.opts.now()
+	v := view{
+		Title: s.title, Context: s.ctx,
+		Pos: s.pos, Dur: s.dur, Paused: s.paused, Loading: s.buffering,
+		ShowBar: s.paused || now.Before(s.osdUntil),
+		Scrub:   s.scrub, Now: now,
+		Menu: s.menu,
+	}
+	if _, label := s.skipSegment(); label != "" {
+		v.Skip = label
+	}
+	if s.upNextFrom > 0 && s.next != nil {
+		title, _ := describe(s.next)
+		secs := int(math.Ceil(s.upNextDeadline() - s.pos))
+		v.UpNext = &upNextView{Title: title, Context: episodeCode(s.next), Seconds: max(secs, 0), Image: s.nextImage != nil}
+	}
+	if now.Before(s.msgUntil) {
+		v.Message = s.msg
+	}
+	if s.scrub != nil && s.trick != nil {
+		tile, _ := s.trick.locate(*s.scrub)
+		_, v.Thumb = s.tiles[tile]
+		if !v.Thumb {
+			p.fetchTile(s, tile)
+		}
+	}
+	return v
+}
+
+func (p *Player) redraw() {
+	s := p.s
+	if s == nil || !s.loaded || p.conn() == nil {
+		return
+	}
+	ass, lay := render(p.view())
+	if ass != p.lastASS {
+		p.lastASS = ass
+		if ass == "" {
+			_, _ = p.command("osd-overlay", 1, "none", "")
+		} else {
+			_, _ = p.command("osd-overlay", 1, "ass-events", ass, canvasW, canvasH, 0, false)
+		}
+	}
+	p.placeThumb(s, lay.Thumb)
+	p.placeUpNext(s, lay.UpNext)
+}
+
+func (p *Player) scale() (float64, float64) {
+	if p.osdW <= 0 || p.osdH <= 0 {
+		return 1, 1
+	}
+	return p.osdW / canvasW, p.osdH / canvasH
+}
+
+func (p *Player) placeThumb(s *session, r *rect) {
+	if r == nil || s.scrub == nil || s.trick == nil {
+		p.removeOverlay(overlayThumb)
+		return
+	}
+	tile, crop := s.trick.locate(*s.scrub)
+	img := s.tiles[tile]
+	if img == nil {
+		p.removeOverlay(overlayThumb)
+		return
+	}
+	crop = crop.Add(img.Bounds().Min).Intersect(img.Bounds())
+	key := fmt.Sprintf("%s/%d/%v/%v/%.0fx%.0f", s.item.ID, tile, crop, *r, p.osdW, p.osdH)
+	p.placeImage(overlayThumb, key, img, crop, *r, 10)
+}
+
+func (p *Player) placeUpNext(s *session, r *rect) {
+	if r == nil || s.nextImage == nil {
+		p.removeOverlay(overlayUpNext)
+		return
+	}
+	key := fmt.Sprintf("%s/%v/%.0fx%.0f", s.next.ID, *r, p.osdW, p.osdH)
+	p.placeImage(overlayUpNext, key, s.nextImage, s.nextImage.Bounds(), *r, 12)
+}
+
+func (p *Player) placeImage(id int, key string, img image.Image, crop image.Rectangle, r rect, radius float64) {
+	if p.overlays[id] == key {
+		return
+	}
+	sx, sy := p.scale()
+	w, h := int(math.Round(r.W*sx)), int(math.Round(r.H*sy))
+	if w <= 0 || h <= 0 {
+		return
+	}
+	bm := toBitmap(img, crop, w, h, radius*sx)
+	path, err := writeBitmap(filepath.Join(p.opts.RuntimeDir, "picouch"), id, bm)
+	if err != nil {
+		p.opts.Log.Warn("cannot write overlay", "err", err)
+		return
+	}
+	x, y := int(math.Round(r.X*sx)), int(math.Round(r.Y*sy))
+	if _, err := p.command("overlay-add", id, x, y, path, 0, "bgra", w, h, w*4); err == nil {
+		p.overlays[id] = key
+	}
+}
+
+func (p *Player) removeOverlay(id int) {
+	if _, ok := p.overlays[id]; !ok {
+		return
+	}
+	delete(p.overlays, id)
+	_, _ = p.command("overlay-remove", id)
+}
+
+func (p *Player) removeOverlays() {
+	for _, id := range []int{overlayThumb, overlayUpNext} {
+		_, _ = p.command("overlay-remove", id)
+	}
+}
+
+func (p *Player) clearOSD() {
+	if p.conn() == nil {
+		return
+	}
+	if p.lastASS != "" {
+		_, _ = p.command("osd-overlay", 1, "none", "")
+		p.lastASS = ""
+	}
+	p.removeOverlay(overlayThumb)
+	p.removeOverlay(overlayUpNext)
+}
+
+const maxTiles = 4
+
+func (p *Player) fetchTile(s *session, tile int) {
+	if s.fetching[tile] {
+		return
+	}
+	s.fetching[tile] = true
+	info := s.trick.Info
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		data, err := s.jf.TrickplayTile(ctx, s.item.ID, s.src.ID, info.Width, tile)
+		var img image.Image
+		if err == nil {
+			img, err = decodeJPEG(data)
+		}
+		p.post(func() {
+			if err != nil {
+				// Leave it marked as fetching so a broken tile isn't retried every tick.
+				p.opts.Log.Debug("trickplay tile failed", "tile", tile, "err", err)
+				return
+			}
+			delete(s.fetching, tile)
+			if len(s.tiles) >= maxTiles {
+				for k := range s.tiles {
+					delete(s.tiles, k)
+					break
+				}
+			}
+			s.tiles[tile] = img
+			if p.s == s {
+				p.redraw()
+			}
+		})
+	}()
+}

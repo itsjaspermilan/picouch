@@ -1,0 +1,393 @@
+package player
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/itsjaspermilan/picouch/daemon/internal/events"
+	"github.com/itsjaspermilan/picouch/daemon/internal/jellyfin"
+	"github.com/itsjaspermilan/picouch/daemon/internal/mpv"
+)
+
+const (
+	episodeID = "bc388f2f8fbb6aa6b8a5aa3420692010"
+	nextID    = "0e0e5f1aa1c84b3c9d6a2f7d5c1b9a11"
+	seriesID  = "5d2c4b8e9f0a4c1d8e7f6a5b4c3d2e1f"
+	userID    = "8e8f353430014b57be517486401b05a4"
+)
+
+func TestMPVTrackIDSkipsExternalStreams(t *testing.T) {
+	src := jellyfin.MediaSource{MediaStreams: []jellyfin.MediaStream{
+		{Index: 0, Type: "Video"},
+		{Index: 1, Type: "Audio"},
+		{Index: 2, Type: "Audio"},
+		{Index: 3, Type: "Subtitle", IsExternal: true, DeliveryURL: "/Videos/x/Subtitles/3/0/Stream.srt"},
+		{Index: 4, Type: "Subtitle"},
+		{Index: 5, Type: "Subtitle"},
+	}}
+	cases := map[int]int{1: 1, 2: 2, 3: 0, 4: 1, 5: 2, -1: 0, 9: 0}
+	for index, want := range cases {
+		if got := mpvTrackID(src, index); got != want {
+			t.Errorf("mpvTrackID(%d) = %d, want %d", index, got, want)
+		}
+	}
+	if _, ok := externalSub(src, 3, true); !ok {
+		t.Error("external subtitle file not loaded separately")
+	}
+	if _, ok := externalSub(src, 4, true); ok {
+		t.Error("embedded subtitle loaded separately during direct play")
+	}
+}
+
+func TestTrackLabels(t *testing.T) {
+	cases := []struct {
+		s    jellyfin.MediaStream
+		want string
+	}{
+		{jellyfin.MediaStream{Type: "Audio", Language: "eng", DisplayTitle: "English - AAC - Stereo - Default", ChannelLayout: "stereo", Channels: 2}, "English · Stereo"},
+		{jellyfin.MediaStream{Type: "Audio", Language: "eng", DisplayTitle: "English - EAC3 - 5.1", ChannelLayout: "5.1(side)", Channels: 6}, "English · 5.1"},
+		{jellyfin.MediaStream{Type: "Audio", Language: "eng", DisplayTitle: "Commentary - English - AAC", Title: "Commentary", Channels: 2}, "Commentary · Stereo"},
+		{jellyfin.MediaStream{Type: "Audio", DisplayTitle: "AAC - Stereo", Channels: 2}, "Stereo"},
+		{jellyfin.MediaStream{Type: "Subtitle", Language: "spa", DisplayTitle: "Spanish - Forced - SUBRIP", IsForced: true}, "Spanish · Forced"},
+		{jellyfin.MediaStream{Type: "Subtitle", Index: 7}, "Subtitle 7"},
+	}
+	for _, c := range cases {
+		if got := trackLabel(c.s); got != c.want {
+			t.Errorf("trackLabel(%q) = %q, want %q", c.s.DisplayTitle, got, c.want)
+		}
+	}
+}
+
+func TestTrickplayLocate(t *testing.T) {
+	tp := &trickplay{Info: jellyfin.TrickplayInfo{Width: 320, Height: 180, TileWidth: 10, TileHeight: 10, ThumbnailCount: 250, Interval: 10000}}
+	cases := []struct {
+		sec  float64
+		tile int
+		x, y int
+	}{
+		{0, 0, 0, 0},
+		{25, 0, 640, 0},       // thumbnail 2
+		{115, 0, 320, 180},    // thumbnail 11
+		{1005, 1, 0, 0},       // thumbnail 100 starts the second tile
+		{99999, 2, 2880, 720}, // clamped to the last thumbnail (249)
+	}
+	for _, c := range cases {
+		tile, r := tp.locate(c.sec)
+		if tile != c.tile || r.Min.X != c.x || r.Min.Y != c.y || r.Dx() != 320 || r.Dy() != 180 {
+			t.Errorf("locate(%v) = %d %v, want %d (%d,%d)", c.sec, tile, r, c.tile, c.x, c.y)
+		}
+	}
+}
+
+func TestRenderEscapesTextAndHidesWhenIdle(t *testing.T) {
+	if ass, _ := render(view{Now: time.Now()}); ass != "" {
+		t.Errorf("idle OSD drew %q", ass)
+	}
+	ass, _ := render(view{Title: `Who's {there}\N?`, ShowBar: true, Pos: 61, Dur: 3725, Now: time.Date(2025, 1, 1, 20, 0, 0, 0, time.UTC)})
+	if strings.Contains(ass, "{there}") || !strings.Contains(ass, `\{there\}`) || strings.Contains(ass, `}Who's {there}\N`) {
+		t.Errorf("title not escaped:\n%s", ass)
+	}
+	for _, want := range []string{"1:01", "-1:01:04", "ends 9:01 PM", "8:00 PM", assColor(colorAccent)} {
+		if !strings.Contains(ass, want) {
+			t.Errorf("OSD lacks %q", want)
+		}
+	}
+}
+
+// fakeMPV records commands and lets tests inject events.
+type fakeMPV struct {
+	mu     sync.Mutex
+	cmds   [][]any
+	events chan mpv.Event
+	done   chan struct{}
+}
+
+func newFakeMPV() *fakeMPV {
+	return &fakeMPV{events: make(chan mpv.Event), done: make(chan struct{})}
+}
+
+func (f *fakeMPV) Command(_ context.Context, args ...any) (json.RawMessage, error) {
+	f.mu.Lock()
+	f.cmds = append(f.cmds, args)
+	f.mu.Unlock()
+	switch args[0] {
+	case "loadfile":
+		return json.RawMessage(`{"playlist_entry_id":7}`), nil
+	case "get_property":
+		if args[1] == "time-pos" {
+			return json.RawMessage(`600.5`), nil
+		}
+	}
+	return json.RawMessage(`null`), nil
+}
+
+func (f *fakeMPV) Events() <-chan mpv.Event { return f.events }
+func (f *fakeMPV) Done() <-chan struct{}    { return f.done }
+func (f *fakeMPV) Close() error             { return nil }
+
+func (f *fakeMPV) find(name string) []any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.cmds) - 1; i >= 0; i-- {
+		if f.cmds[i][0] == name {
+			return f.cmds[i]
+		}
+	}
+	return nil
+}
+
+// fakeServer is a Jellyfin that records playback reports.
+type fakeServer struct {
+	*httptest.Server
+	mu      sync.Mutex
+	reports []string
+	bodies  []map[string]any
+}
+
+func newFakeServer(t *testing.T) *fakeServer {
+	fs := &fakeServer{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /Items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"Id":%q,"Name":"The Honking","Type":"Episode","SeriesId":%q,"SeriesName":"Futurama",
+			"ParentIndexNumber":3,"IndexNumber":1,"RunTimeTicks":13559350000,
+			"UserData":{"PlaybackPositionTicks":4510000000}}`, r.PathValue("id"), seriesID)
+	})
+	mux.HandleFunc("POST /Items/{id}/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"PlaySessionId":"ps1","MediaSources":[{"Id":"src1","SupportsDirectPlay":true,
+			"DefaultAudioStreamIndex":2,"DefaultSubtitleStreamIndex":-1,"MediaStreams":[
+			{"Index":0,"Type":"Video"},{"Index":1,"Type":"Audio","Language":"eng"},{"Index":2,"Type":"Audio","Language":"jpn"},
+			{"Index":3,"Type":"Subtitle","Language":"eng"}]}]}`)
+	})
+	mux.HandleFunc("GET /MediaSegments/{id}", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"Items":[{"Type":"Intro","StartTicks":0,"EndTicks":600000000}]}`)
+	})
+	mux.HandleFunc("GET /Shows/{id}/Episodes", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"Items":[{"Id":%q},{"Id":%q,"Name":"War Is the H-Word","Type":"Episode","ParentIndexNumber":3,"IndexNumber":2}]}`,
+			r.URL.Query().Get("startItemId"), nextID)
+	})
+	mux.HandleFunc("GET /Items/{id}/Images/{kind}", http.NotFound)
+	record := func(name string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			fs.mu.Lock()
+			fs.reports = append(fs.reports, name)
+			fs.bodies = append(fs.bodies, body)
+			fs.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+	mux.HandleFunc("POST /Sessions/Playing", record("start"))
+	mux.HandleFunc("POST /Sessions/Playing/Progress", record("progress"))
+	mux.HandleFunc("POST /Sessions/Playing/Stopped", record("stopped"))
+	fs.Server = httptest.NewServer(mux)
+	t.Cleanup(fs.Close)
+	return fs
+}
+
+func (fs *fakeServer) last() (string, map[string]any) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(fs.reports) == 0 {
+		return "", nil
+	}
+	return fs.reports[len(fs.reports)-1], fs.bodies[len(fs.bodies)-1]
+}
+
+type harness struct {
+	t   *testing.T
+	p   *Player
+	mpv *fakeMPV
+	jf  *fakeServer
+	hub <-chan events.Event
+}
+
+func newHarness(t *testing.T) *harness {
+	jf := newFakeServer(t)
+	m := newFakeMPV()
+	hub := events.NewHub()
+	sub, unsubscribe := hub.Subscribe()
+	t.Cleanup(unsubscribe)
+	p := New(Options{
+		Client: func() (*jellyfin.Client, string, error) {
+			return jellyfin.New(jf.URL, jellyfin.Device{ID: "dev1", Name: "test"}).WithToken("tok"), userID, nil
+		},
+		Hub:        hub,
+		RuntimeDir: t.TempDir(),
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		launch:     func(context.Context) (conn, error) { return m, nil },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { p.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return &harness{t: t, p: p, mpv: m, jf: jf, hub: sub}
+}
+
+// waitState waits for the player to publish a state.
+func (h *harness) waitState(want string) State {
+	h.t.Helper()
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-h.hub:
+			if st, ok := ev.Data.(State); ok && ev.Type == "player" && st.State == want {
+				return st
+			}
+		case <-timeout:
+			h.t.Fatalf("player never became %q (now %q)", want, h.p.State().State)
+		}
+	}
+}
+
+func (h *harness) eventually(what string, ok func() bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// sync waits until the player loop has handled everything sent so far.
+func (h *harness) sync() {
+	done := make(chan struct{})
+	h.p.post(func() { close(done) })
+	<-done
+}
+
+func (h *harness) startPlaying() {
+	h.t.Helper()
+	if err := h.p.Play(episodeID, false); err != nil {
+		h.t.Fatal(err)
+	}
+	h.waitState("loading")
+	h.eventually("loadfile", func() bool { return h.mpv.find("loadfile") != nil })
+	h.mpv.events <- mpv.Event{Event: "start-file", EntryID: 7}
+	h.mpv.events <- mpv.Event{Event: "file-loaded"}
+	h.waitState("playing")
+	h.eventually("start report", func() bool { r, _ := h.jf.last(); return r == "start" })
+}
+
+func TestPlayResumesWithJellyfinTracksAndReports(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+
+	load := h.mpv.find("loadfile")
+	if !strings.HasPrefix(load[1].(string), h.jf.URL+"/Videos/"+episodeID+"/stream?") {
+		t.Errorf("loaded %v", load[1])
+	}
+	opts := load[4].(string)
+	for _, want := range []string{"start=451.000", "aid=2", "sid=no", "force-media-title=%11%The Honking"} {
+		if !strings.Contains(opts, want) {
+			t.Errorf("loadfile options %q lack %q", opts, want)
+		}
+	}
+	_, body := h.jf.last()
+	if body["PlayMethod"] != "DirectPlay" || body["PlaySessionId"] != "ps1" || body["AudioStreamIndex"] != 2.0 {
+		t.Errorf("start report = %v", body)
+	}
+
+	// The overlay shows as a video starts: Back hides it, then stops.
+	h.p.Key("back")
+	h.sync()
+	if st := h.p.State().State; st != "playing" {
+		t.Fatalf("first Back changed state to %q", st)
+	}
+	h.p.Key("back")
+	st := h.waitState("idle")
+	if st.ItemID != episodeID {
+		t.Errorf("idle state lost the item: %+v", st)
+	}
+	h.eventually("stopped report", func() bool { r, _ := h.jf.last(); return r == "stopped" })
+	if h.mpv.find("stop") == nil {
+		t.Error("mpv was not stopped")
+	}
+}
+
+func TestSelectSkipsIntroThenPauses(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+	h.eventually("segments", func() bool {
+		var n int
+		done := make(chan struct{})
+		h.p.post(func() { n = len(h.p.s.segments); close(done) })
+		<-done
+		return n == 1
+	})
+	h.p.post(func() { h.p.s.pos = 10 })
+	h.p.Key("select")
+	h.sync()
+	if seek := h.mpv.find("seek"); seek == nil || seek[1] != 60.0 {
+		t.Fatalf("select during the intro seeked %v, want 60", seek)
+	}
+	h.p.Key("select")
+	h.sync()
+	if set := h.mpv.find("set_property"); set == nil || set[1] != "pause" || set[2] != true {
+		t.Errorf("second select sent %v, want pause", set)
+	}
+}
+
+func TestEndOfEpisodePlaysNextUnlessDismissed(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+	h.eventually("next episode", func() bool {
+		var ok bool
+		done := make(chan struct{})
+		h.p.post(func() { ok = h.p.s.next != nil; close(done) })
+		<-done
+		return ok
+	})
+	h.mpv.events <- mpv.Event{Event: "end-file", EntryID: 7, Reason: "eof"}
+	st := h.waitState("loading")
+	if st.ItemID != nextID {
+		t.Errorf("autoplay loaded %q, want the next episode", st.ItemID)
+	}
+	h.eventually("stopped report", func() bool {
+		h.jf.mu.Lock()
+		defer h.jf.mu.Unlock()
+		for _, r := range h.jf.reports {
+			if r == "stopped" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Dismissing Up Next with Back means the show ends with this episode.
+	h2 := newHarness(t)
+	h2.startPlaying()
+	h2.eventually("next episode", func() bool {
+		var ok bool
+		done := make(chan struct{})
+		h2.p.post(func() { ok = h2.p.s.next != nil; close(done) })
+		<-done
+		return ok
+	})
+	h2.p.post(func() { h2.p.s.pos = 1340; h2.p.updateUpNext() })
+	h2.p.Key("back")
+	h2.sync()
+	h2.mpv.events <- mpv.Event{Event: "end-file", EntryID: 7, Reason: "eof"}
+	h2.waitState("idle")
+}
+
+func TestIgnoresEndOfOtherFiles(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+	h.mpv.events <- mpv.Event{Event: "end-file", EntryID: 6, Reason: "error"}
+	h.sync()
+	if st := h.p.State().State; st != "playing" {
+		t.Errorf("an old file's end changed state to %q", st)
+	}
+}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/itsjaspermilan/picouch/daemon/internal/config"
 	"github.com/itsjaspermilan/picouch/daemon/internal/events"
+	"github.com/itsjaspermilan/picouch/daemon/internal/player"
 	"github.com/itsjaspermilan/picouch/daemon/internal/server"
 	"github.com/itsjaspermilan/picouch/daemon/internal/web"
 )
@@ -26,6 +27,7 @@ var version = "dev"
 func main() {
 	listen := flag.String("listen", ":8099", "HTTP listen address")
 	statePath := flag.String("state", defaultStatePath(), "path of the state file (holds access tokens)")
+	mpvPath := flag.String("mpv", "mpv", "path of the mpv binary used for playback")
 	allowRemote := flag.Bool("allow-remote", false, "expose the full API to the network (development only)")
 	flag.Parse()
 
@@ -34,13 +36,26 @@ func main() {
 		slog.Error("cannot open state", "path", *statePath, "err", err)
 		os.Exit(1)
 	}
+	hub := events.NewHub()
 	api := server.New(server.Options{
 		Version:     version,
 		UI:          web.FS(),
 		Store:       store,
-		Hub:         events.NewHub(),
+		Hub:         hub,
 		AllowRemote: *allowRemote,
 	})
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	if runtimeDir == "" {
+		runtimeDir = os.TempDir()
+	}
+	pl := player.New(player.Options{
+		Client:     api.UserClient,
+		Hub:        hub,
+		RuntimeDir: runtimeDir,
+		MPVPath:    *mpvPath,
+		Log:        slog.Default(),
+	})
+	api.Player = pl
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           api.Handler(),
@@ -49,6 +64,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	playerDone := make(chan struct{})
+	go func() {
+		pl.Run(ctx)
+		close(playerDone)
+	}()
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -60,6 +80,10 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("server failed", "err", err)
 		os.Exit(1)
+	}
+	select {
+	case <-playerDone:
+	case <-time.After(5 * time.Second):
 	}
 }
 

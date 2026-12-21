@@ -6,6 +6,7 @@ import "sync"
 type Event struct {
 	Type string `json:"type"`
 	Key  string `json:"key,omitempty"`
+	Data any    `json:"data,omitempty"`
 }
 
 type Hub struct {

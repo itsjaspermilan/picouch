@@ -4,6 +4,7 @@
   import { focusScope } from './lib/focus'
   import { onKey, startInput } from './lib/input'
   import { nav } from './lib/nav.svelte'
+  import { player } from './lib/player.svelte'
   import { session } from './lib/session.svelte'
   import Toast from './components/Toast.svelte'
   import Home from './screens/Home.svelte'
@@ -41,6 +42,7 @@
   }
 
   onMount(() => {
+    player.start()
     startInput()
     // Lowest-priority handler: screens can override by registering their own.
     const off = onKey((key) => {

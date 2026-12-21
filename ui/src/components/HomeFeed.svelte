@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { library, type HomeRow, type Item } from '../lib/api'
   import { openItem, play } from '../lib/open'
+  import { player } from '../lib/player.svelte'
   import Backdrop from './Backdrop.svelte'
   import Button from './Button.svelte'
   import Card from './Card.svelte'
@@ -30,6 +31,15 @@
     const onVisible = () => document.visibilityState === 'visible' && load()
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
+  })
+
+  // Progress and Next Up change when a video ends.
+  let ended = player.ended
+  $effect(() => {
+    if (player.ended !== ended) {
+      ended = player.ended
+      load()
+    }
   })
 
   /** Continue Watching and Next Up play directly; everything else opens its page. */
