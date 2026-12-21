@@ -22,6 +22,21 @@ done
 log() { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# Write stdin to $1; set SESSION_CHANGED=1 when the content differs (the kiosk session must restart).
+SESSION_CHANGED=0
+write_session_file() {
+	local tmp
+	tmp=$(mktemp)
+	cat >"$tmp"
+	if cmp -s "$tmp" "$1"; then
+		rm -f "$tmp"
+	else
+		install -m 0644 "$tmp" "$1"
+		rm -f "$tmp"
+		SESSION_CHANGED=1
+	fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
 [ -n "$BINARY" ] || die "--binary is required until release downloads exist"
 [ -x "$BINARY" ] || die "$BINARY is not an executable"
@@ -50,7 +65,7 @@ install -m 0755 "$BINARY" /usr/local/bin/picouchd
 
 log "Writing session config"
 install -d /etc/picouch
-cat >/etc/picouch/sway.conf <<'EOF'
+write_session_file /etc/picouch/sway.conf <<'EOF'
 # PiCouch kiosk session. Managed by install.sh; local changes are overwritten.
 default_border none
 default_floating_border none
@@ -99,16 +114,18 @@ RestartSec=2
 EOF
 
 log "Configuring auto-login (greetd)"
-cat >/etc/greetd/config.toml <<EOF
+SESSION_ENV=""
+if systemd-detect-virt --quiet --vm; then
+	# QEMU's GTK display draws virtio-gpu hardware cursors upside down; render it in software instead.
+	SESSION_ENV="env WLR_NO_HARDWARE_CURSORS=1 "
+fi
+write_session_file /etc/greetd/config.toml <<EOF
 [terminal]
 vt = 7
 
+# The kiosk session is the default session, so greetd relaunches it whenever it exits.
 [default_session]
-command = "agreety --cmd /bin/bash"
-user = "_greetd"
-
-[initial_session]
-command = "sway --config /etc/picouch/sway.conf"
+command = "${SESSION_ENV}sway --config /etc/picouch/sway.conf"
 user = "$PICOUCH_USER"
 EOF
 systemctl set-default graphical.target >/dev/null
@@ -119,15 +136,11 @@ systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 install -d -o "$PICOUCH_USER" -g "$PICOUCH_USER" "$USER_HOME/.local/share/picouch"
 
 log "Starting PiCouch"
-if systemctl is-active --quiet greetd; then
-	# Restart the user session so new units and binaries take effect.
-	if loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
-		systemctl --user -M "$PICOUCH_USER@" daemon-reload || true
-		systemctl --user -M "$PICOUCH_USER@" restart picouch-session.target picouchd.service picouch-shell.service || true
-	else
-		systemctl restart greetd
-	fi
+if [ "$SESSION_CHANGED" = 1 ] || ! loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
+	systemctl restart greetd
 else
-	systemctl start greetd
+	# Only units or binaries changed: restart the services inside the running session.
+	systemctl --user -M "$PICOUCH_USER@" daemon-reload
+	systemctl --user -M "$PICOUCH_USER@" restart picouchd.service picouch-shell.service
 fi
 log "Done. PiCouch is running on http://$(hostname -I | awk '{print $1}'):8099/"
