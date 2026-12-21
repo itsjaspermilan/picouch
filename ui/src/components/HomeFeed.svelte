@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { library, type HomeRow, type Item } from '../lib/api'
+  import { library, tmdb, type DItem, type HomeRow, type Item } from '../lib/api'
   import { openItem, play } from '../lib/open'
   import { player } from '../lib/player.svelte'
   import Backdrop from './Backdrop.svelte'
   import Button from './Button.svelte'
   import Card from './Card.svelte'
   import Hero from './Hero.svelte'
+  import LazyRow from './LazyRow.svelte'
   import Row from './Row.svelte'
   import Spinner from './Spinner.svelte'
 
@@ -42,6 +43,22 @@
     }
   })
 
+  /** Shows a Seerr title in the hero. */
+  function focusDiscover(d: DItem | null) {
+    if (!d) return
+    focused = {
+      id: d.key,
+      type: d.type === 'tv' ? 'Series' : 'Movie',
+      name: d.title,
+      year: d.year,
+      overview: d.overview,
+      genres: d.genres,
+      played: false,
+      favorite: false,
+      images: { backdrop: tmdb(d.backdrop, 1280, 'backdrop') },
+    }
+  }
+
   /** Continue Watching and Next Up play directly; everything else opens its page. */
   function select(row: HomeRow, item: Item) {
     if (row.id === 'resume' || row.id === 'nextup') play(item)
@@ -54,7 +71,7 @@
 <div class="feed">
   <Hero item={shown} />
 
-  <div class="rows">
+  <div class="rows" data-scroller>
     {#if rows === null}
       <div class="center"><Spinner /></div>
     {:else if error}
@@ -72,6 +89,8 @@
           {/each}
         </Row>
       {/each}
+      <!-- Collapses by itself when Seerr isn't set up. -->
+      <LazyRow row={{ id: 'trending', title: 'Trending — not in your library yet?', style: 'poster', src: 'trending' }} onfocusitem={focusDiscover} />
     {/if}
   </div>
 </div>

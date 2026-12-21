@@ -11,9 +11,15 @@ export interface Rect {
  * Picks the best candidate to move focus to from `from` in direction `dir`.
  * Candidates lined up with the current element (overlapping on the cross axis)
  * always win; diagonal ones are only used when nothing lines up. Within a tier
- * the nearest wins, with centre alignment as tiebreaker.
+ * the nearest wins, with centre alignment as tiebreaker. With `diagonal: false`
+ * nothing that doesn't line up is considered, e.g. at the end of a row.
  */
-export function pickNext<T>(from: Rect, candidates: { rect: Rect; item: T }[], dir: Direction): T | null {
+export function pickNext<T>(
+  from: Rect,
+  candidates: { rect: Rect; item: T }[],
+  dir: Direction,
+  { diagonal = true }: { diagonal?: boolean } = {},
+): T | null {
   const horizontal = dir === 'left' || dir === 'right'
   const sign = dir === 'right' || dir === 'down' ? 1 : -1
   const fromCenter = center(from)
@@ -33,6 +39,7 @@ export function pickNext<T>(from: Rect, candidates: { rect: Rect; item: T }[], d
       : Math.max(0, Math.max(rect.left, from.left) - Math.min(rect.right, from.right))
     const crossOffset = horizontal ? Math.abs(c.y - fromCenter.y) : Math.abs(c.x - fromCenter.x)
 
+    if (crossGap > 0 && !diagonal) continue
     const tier = crossGap > 0 ? 1e6 : 0
     const score = tier + Math.max(0, gap) + crossGap * 2 + crossOffset * 0.1
     if (score < bestScore) {

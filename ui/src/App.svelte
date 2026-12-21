@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api } from './lib/api'
+  import { api, tmdb } from './lib/api'
   import { focusScope } from './lib/focus'
-  import { onKey, startInput } from './lib/input'
+  import { onEvent, onKey, startInput } from './lib/input'
   import { nav } from './lib/nav.svelte'
   import { player } from './lib/player.svelte'
   import { session } from './lib/session.svelte'
+  import { toast } from './lib/toast.svelte'
   import Toast from './components/Toast.svelte'
   import Home from './screens/Home.svelte'
   import Profiles from './screens/Profiles.svelte'
@@ -53,8 +54,16 @@
       }
       return false
     })
+    // "Dune is ready to watch" — not while a film is playing.
+    const offNotify = onEvent('notify', (n: { title: string; message: string; image?: string }) => {
+      if (player.state.state !== 'idle') return
+      toast.showCard({ title: n.title, message: n.message, image: tmdb(n.image, 300, 'backdrop') })
+    })
     boot()
-    return off
+    return () => {
+      off()
+      offNotify()
+    }
   })
 </script>
 

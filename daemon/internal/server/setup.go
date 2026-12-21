@@ -58,10 +58,12 @@ func (s *Server) setServer(w http.ResponseWriter, r *http.Request) {
 			// A different server: sign-ins for the old one are meaningless.
 			st.Profiles = map[string]*config.Profile{}
 			st.ActiveProfile = ""
+			st.Seerr = nil
 		}
 		st.Server = srv
 		return nil
 	})
+	s.resetSeerrCaches()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save settings")
 		return
@@ -70,6 +72,7 @@ func (s *Server) setServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) forgetServer(w http.ResponseWriter, r *http.Request) {
+	s.forgetSeerrSessions(r.Context())
 	st := s.Store.Get()
 	if st.Server != nil {
 		for _, p := range st.Profiles {
@@ -82,6 +85,7 @@ func (s *Server) forgetServer(w http.ResponseWriter, r *http.Request) {
 		st.Server = nil
 		st.Profiles = map[string]*config.Profile{}
 		st.ActiveProfile = ""
+		st.Seerr = nil
 		return nil
 	})
 	if err != nil {

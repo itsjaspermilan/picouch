@@ -70,3 +70,22 @@ on `localhost:8099`; the VM forwards that port.
   `journalctl --user -u picouchd`.
 - Jellyfin ignores resume points below 5% of the runtime, so stopping early
   doesn't add an item to Continue Watching.
+
+## Seerr
+
+Seerr is optional. Connect it on the Discover tab (it is auto-detected on the
+Jellyfin host on port 5055) or with `POST /api/seerr {"address": "…"}`.
+
+There are no Seerr passwords to type: when a profile first needs Seerr, `picouchd`
+starts a Seerr Jellyfin login with a Quick Connect code and approves that code
+itself using the profile's Jellyfin token. Each profile gets its own Seerr session,
+so requests, permissions and auto-approval follow the person. The Jellyfin user
+needs to have been imported into Seerr (or Seerr must allow new Jellyfin sign-ins).
+
+- Discover rows, tiles and title pages are under `/api/discover/…` and cached briefly
+  per profile; requesting clears the cache.
+- `picouchd` polls the profile's requests every minute and publishes `notify` events
+  ("ready to watch", declined) and a `requests` event when anything changes.
+- Requests are real: Seerr hands them to Radarr/Sonarr. Test the request flow against
+  a test Seerr, not your own.
+

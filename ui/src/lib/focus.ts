@@ -84,7 +84,9 @@ class FocusEngine {
     const candidates = this.candidates()
       .filter((el) => el !== from)
       .map((el) => ({ item: el, rect: el.getBoundingClientRect() }))
-    let next = pickNext(from.getBoundingClientRect(), candidates, dir)
+    // Sideways off the end of a row stays put instead of jumping to whatever is diagonal.
+    const diagonal = !(fromGroup && (dir === 'left' || dir === 'right'))
+    let next = pickNext(from.getBoundingClientRect(), candidates, dir, { diagonal })
     if (!next) return false
 
     // Entering a different row/group: go back to where we were in it.

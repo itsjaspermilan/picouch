@@ -4,6 +4,7 @@
   import { onKey } from '../lib/input'
   import { nav } from '../lib/nav.svelte'
   import { session } from '../lib/session.svelte'
+  import DiscoverFeed from '../components/DiscoverFeed.svelte'
   import HomeFeed from '../components/HomeFeed.svelte'
   import LibraryGrid from '../components/LibraryGrid.svelte'
   import SearchPanel from '../components/SearchPanel.svelte'
@@ -16,13 +17,12 @@
     { id: 'shows', label: 'Shows' },
     { id: 'live', label: 'Live TV' },
     { id: 'youtube', label: 'YouTube' },
-    { id: 'requests', label: 'Requests' },
+    { id: 'discover', label: 'Discover' },
     { id: 'search', label: 'Search' },
   ]
   const comingSoon: Record<string, string> = {
     live: 'Channels and the TV guide from Jellyfin Live TV.',
     youtube: 'YouTube with everyone’s own account and Premium.',
-    requests: 'Ask for movies and shows with Seerr.',
   }
 
   let active = $state('home')
@@ -66,6 +66,8 @@
       <LibraryGrid kind="movies" />
     {:else if active === 'shows'}
       <LibraryGrid kind="shows" />
+    {:else if active === 'discover'}
+      <DiscoverFeed />
     {:else if active === 'search'}
       <SearchPanel />
     {:else}

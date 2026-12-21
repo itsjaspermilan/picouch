@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Item is the subset of Jellyfin's BaseItemDto that PiCouch uses.
@@ -45,6 +46,7 @@ type Item struct {
 	Studios                 []NameID                            `json:"Studios"`
 	MediaStreams            []MediaStream                       `json:"MediaStreams"`
 	Trickplay               map[string]map[string]TrickplayInfo `json:"Trickplay"`
+	ProviderIDs             map[string]string                   `json:"ProviderIds"`
 	RemoteTrailers          []struct {
 		URL string `json:"Url"`
 	} `json:"RemoteTrailers"`
@@ -265,6 +267,64 @@ func (c *Client) SetFavorite(ctx context.Context, userID, itemID string, fav boo
 		method = http.MethodDelete
 	}
 	return c.do(ctx, method, "/UserFavoriteItems/"+url.PathEscape(itemID)+"?userId="+url.QueryEscape(userID), nil, nil)
+}
+
+// RecentlyWatched returns movies and shows the user watched lately, newest first,
+// with their provider IDs (episodes are folded into their show).
+func (c *Client) RecentlyWatched(ctx context.Context, userID string, limit int) ([]Item, error) {
+	q := url.Values{
+		"userId": {userID}, "recursive": {"true"}, "includeItemTypes": {"Movie,Episode"},
+		"sortBy": {"DatePlayed"}, "sortOrder": {"Descending"}, "filters": {"IsPlayed"},
+		"fields": {"ProviderIds"}, "limit": {"40"}, "enableImageTypes": {"Primary"}, "imageTypeLimit": {"1"},
+	}
+	var played ItemsPage
+	if err := c.get(ctx, "/Items", q, &played); err != nil {
+		return nil, err
+	}
+	resume, err := c.Resume(ctx, userID, 10)
+	if err != nil {
+		return nil, err
+	}
+	var out []Item
+	seen := map[string]bool{}
+	var seriesIDs []string
+	for _, it := range append(resume, played.Items...) {
+		key := it.ID
+		if it.Type == "Episode" {
+			key = it.SeriesID
+		}
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if it.Type == "Episode" {
+			out = append(out, Item{ID: it.SeriesID, Type: "Series", Name: it.SeriesName})
+			seriesIDs = append(seriesIDs, it.SeriesID)
+		} else {
+			out = append(out, it)
+		}
+		if len(out) == limit {
+			break
+		}
+	}
+	// Episodes carry their own provider IDs; fetch the shows' IDs in one go.
+	if len(seriesIDs) > 0 {
+		var shows ItemsPage
+		err := c.get(ctx, "/Items", url.Values{"userId": {userID}, "ids": {strings.Join(seriesIDs, ",")}, "fields": {"ProviderIds"}}, &shows)
+		if err != nil {
+			return nil, err
+		}
+		ids := map[string]map[string]string{}
+		for _, s := range shows.Items {
+			ids[s.ID] = s.ProviderIDs
+		}
+		for i := range out {
+			if out[i].Type == "Series" {
+				out[i].ProviderIDs = ids[out[i].ID]
+			}
+		}
+	}
+	return out, nil
 }
 
 // Similar returns titles like the given one.

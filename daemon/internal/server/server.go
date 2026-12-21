@@ -34,6 +34,10 @@ type Server struct {
 
 	mu           sync.Mutex
 	quickConnect map[string]*pendingQuickConnect
+
+	seerr seerrState
+	// requestsChanged nudges the request watcher after a new request.
+	requestsChanged chan struct{}
 }
 
 func New(opts Options) *Server {
@@ -41,7 +45,11 @@ func New(opts Options) *Server {
 	if host == "" {
 		host = "PiCouch"
 	}
-	return &Server{Options: opts, hostname: host, quickConnect: map[string]*pendingQuickConnect{}}
+	return &Server{
+		Options: opts, hostname: host, quickConnect: map[string]*pendingQuickConnect{},
+		seerr:           seerrState{users: map[string]cachedSeerrUser{}, cache: newTTLCache()},
+		requestsChanged: make(chan struct{}, 1),
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -74,6 +82,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/items/{id}/favorite", s.setFavorite)
 	mux.HandleFunc("GET /api/people/{id}/items", s.personItems)
 	mux.HandleFunc("GET /api/images/{id}/{kind}", s.image)
+
+	mux.HandleFunc("GET /api/seerr", s.seerrStatus)
+	mux.HandleFunc("POST /api/seerr", s.setSeerr)
+	mux.HandleFunc("DELETE /api/seerr", s.forgetSeerr)
+	mux.HandleFunc("GET /api/seerr/detect", s.detectSeerr)
+	mux.HandleFunc("GET /api/discover", s.discoverRows)
+	mux.HandleFunc("GET /api/discover/list", s.discoverList)
+	mux.HandleFunc("GET /api/discover/tiles/{set}", s.discoverTiles)
+	mux.HandleFunc("GET /api/discover/title/{type}/{id}", s.discoverTitle)
+	mux.HandleFunc("POST /api/discover/request", s.discoverRequest)
+	mux.HandleFunc("GET /api/discover/person/{id}", s.discoverPerson)
+	mux.HandleFunc("GET /api/discover/search", s.discoverSearch)
+	mux.HandleFunc("GET /api/discover/surprise", s.discoverSurprise)
 
 	mux.HandleFunc("GET /api/player", s.playerState)
 	mux.HandleFunc("POST /api/player/play", s.playerPlay)

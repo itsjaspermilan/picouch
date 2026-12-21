@@ -182,6 +182,11 @@ func (c *Client) AuthenticateWithQuickConnect(ctx context.Context, secret string
 	return &res, err
 }
 
+// QuickConnectAuthorize approves another device's Quick Connect code as the signed-in user.
+func (c *Client) QuickConnectAuthorize(ctx context.Context, code string) error {
+	return c.do(ctx, http.MethodPost, "/QuickConnect/Authorize?code="+url.QueryEscape(code), nil, nil)
+}
+
 // Logout revokes the client's access token.
 func (c *Client) Logout(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/Sessions/Logout", nil, nil)

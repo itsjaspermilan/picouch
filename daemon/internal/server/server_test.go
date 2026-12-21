@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -57,6 +58,14 @@ func fakeJellyfin(t *testing.T, qcApproved *atomic.Bool) *httptest.Server {
 		}
 		_, _ = w.Write([]byte(`{"Id":"` + jasperID + `","Name":"Jasper"}`))
 	})
+	mux.HandleFunc("POST /QuickConnect/Authorize", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Authorization"), `Token="tok-`) {
+			http.Error(w, "", http.StatusUnauthorized)
+			return
+		}
+		authorizedCodes.Store(r.URL.Query().Get("code"), true)
+		_, _ = w.Write([]byte("true"))
+	})
 	mux.HandleFunc("POST /Sessions/Logout", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	libraryRoutes(mux)
 	ts := httptest.NewServer(mux)
@@ -64,10 +73,14 @@ func fakeJellyfin(t *testing.T, qcApproved *atomic.Bool) *httptest.Server {
 	return ts
 }
 
+// authorizedCodes are Quick Connect codes approved through the fake Jellyfin.
+var authorizedCodes sync.Map
+
 type testAPI struct {
 	t     *testing.T
 	h     http.Handler
 	store *config.Store
+	srv   *Server
 }
 
 func newTestAPI(t *testing.T) *testAPI {
@@ -77,7 +90,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	}
 	ui := fstest.MapFS{"index.html": {Data: []byte("<h1>PiCouch</h1>")}}
 	s := New(Options{Version: "1.2.3", UI: ui, Store: store, Hub: events.NewHub()})
-	return &testAPI{t: t, h: s.Handler(), store: store}
+	return &testAPI{t: t, h: s.Handler(), store: store, srv: s}
 }
 
 func (a *testAPI) call(method, path, body string, out any) int {

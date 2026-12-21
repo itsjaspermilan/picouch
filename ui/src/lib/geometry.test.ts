@@ -26,4 +26,10 @@ describe('pickNext', () => {
     const nav = box(200, 0, 300, 60)
     expect(pickNext(nav, tiles({ a: box(0, 200), b: box(300, 200), c: box(600, 200) }), 'down')).toBe('b')
   })
+
+  it('only falls back to a diagonal tile when allowed', () => {
+    const grid = tiles({ tab: box(0, 0) })
+    expect(pickNext(box(200, 300), grid, 'left')).toBe('tab')
+    expect(pickNext(box(200, 300), grid, 'left', { diagonal: false })).toBeNull()
+  })
 })

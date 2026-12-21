@@ -22,11 +22,20 @@ type Profile struct {
 	UserID string `json:"userId"`
 	Name   string `json:"name"`
 	Token  string `json:"token"`
+	// Seerr session for this profile, created automatically from the Jellyfin sign-in.
+	SeerrCookie string `json:"seerrCookie,omitempty"`
+	SeerrUserID int    `json:"seerrUserId,omitempty"`
+}
+
+// Seerr is the request server (Seerr, Jellyseerr or Overseerr connected to Jellyfin).
+type Seerr struct {
+	URL string `json:"url"`
 }
 
 type State struct {
 	DeviceID      string              `json:"deviceId"`
 	Server        *Server             `json:"server,omitempty"`
+	Seerr         *Seerr              `json:"seerr,omitempty"`
 	Profiles      map[string]*Profile `json:"profiles,omitempty"`
 	ActiveProfile string              `json:"activeProfile,omitempty"`
 }
@@ -106,6 +115,10 @@ func (st State) clone() State {
 	if st.Server != nil {
 		srv := *st.Server
 		c.Server = &srv
+	}
+	if st.Seerr != nil {
+		se := *st.Seerr
+		c.Seerr = &se
 	}
 	c.Profiles = make(map[string]*Profile, len(st.Profiles))
 	for k, p := range st.Profiles {

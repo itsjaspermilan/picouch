@@ -171,5 +171,159 @@ export const playback = {
 /** Sized artwork URL; widths are in design pixels (1920-wide canvas). */
 export function img(url: string | undefined, width: number): string | undefined {
   if (!url) return undefined
+  if (/^https?:/.test(url)) return url
   return `${url}${url.includes('?') ? '&' : '?'}w=${Math.round(width * Math.min(2, window.devicePixelRatio || 1))}`
+}
+
+// Seerr: discovering and requesting titles that aren't in the library yet.
+
+export interface SeerrStatus {
+  configured: boolean
+  url?: string
+  name?: string
+  version?: string
+  error?: string
+  user?: {
+    name: string
+    requestMovies: boolean
+    requestShows: boolean
+    autoApproveMovies: boolean
+    autoApproveShows: boolean
+    partialSeasons: boolean
+  }
+}
+
+export interface SeerrFound {
+  url: string
+  name: string
+  version: string
+}
+
+export type DStatus = '' | 'requested' | 'processing' | 'partial' | 'available'
+
+/** A movie, show or person from Seerr. Images are TMDB paths; see tmdb(). */
+export interface DItem {
+  key: string
+  id: number
+  type: 'movie' | 'tv' | 'person'
+  title: string
+  year?: number
+  date?: string
+  overview?: string
+  poster?: string
+  backdrop?: string
+  score?: number
+  genres?: string[]
+  status?: DStatus
+  libraryId?: string
+  role?: string
+  request?: 'pending' | 'approved' | 'declined' | 'failed'
+}
+
+export interface DList {
+  items: DItem[]
+  page: number
+  pages: number
+}
+
+export type DRowStyle = 'ranked' | 'poster' | 'landscape' | 'tiles' | 'brands'
+
+export interface DRow {
+  id: string
+  title: string
+  style: DRowStyle
+  src: string
+}
+
+export interface Tile {
+  src: string
+  title: string
+  caption?: string
+  image?: string
+  logo?: string
+  hue: number
+}
+
+export interface DSeason {
+  number: number
+  name: string
+  episodes: number
+  year?: number
+  status?: DStatus
+}
+
+export interface DTitle extends DItem {
+  tagline?: string
+  certification?: string
+  runtime?: number
+  seasonCount?: number
+  showStatus?: string
+  company?: string
+  credit?: string
+  cast?: { id: number; name: string; role?: string; image?: string }[]
+  seasons?: DSeason[]
+  trailer?: string
+  download?: { progress: number; eta?: string }
+  requestedBy?: string
+  canRequest: boolean
+  autoApprove: boolean
+  partialSeasons: boolean
+}
+
+export interface DPerson {
+  id: number
+  name: string
+  biography?: string
+  born?: string
+  died?: string
+  place?: string
+  image?: string
+  department?: string
+  credits: DItem[]
+}
+
+export type DSort = 'popular' | 'top' | 'new'
+
+export const seerr = {
+  status: () => request<SeerrStatus>('GET', '/api/seerr'),
+  detect: () => request<SeerrFound[]>('GET', '/api/seerr/detect'),
+  connect: (address: string) => request<SeerrStatus>('POST', '/api/seerr', { address }),
+  forget: () => request<void>('DELETE', '/api/seerr'),
+}
+
+export const discover = {
+  rows: () => request<DRow[]>('GET', '/api/discover'),
+  list: (src: string, page = 1, sort?: DSort) => {
+    const q = new URLSearchParams({ src, page: String(page) })
+    if (sort) q.set('sort', sort)
+    return request<DList>('GET', `/api/discover/list?${q}`)
+  },
+  tiles: (set: string) => request<Tile[]>('GET', `/api/discover/tiles/${set}`),
+  title: (type: 'movie' | 'tv', id: number) => request<DTitle>('GET', `/api/discover/title/${type}/${id}`),
+  request: (type: 'movie' | 'tv', id: number, seasons?: number[]) =>
+    request<DTitle>('POST', '/api/discover/request', { type, id, seasons }),
+  person: (id: number) => request<DPerson>('GET', `/api/discover/person/${id}`),
+  search: (term: string) => request<DList>('GET', `/api/discover/search?q=${encodeURIComponent(term)}`),
+  surprise: () => request<DItem>('GET', '/api/discover/surprise'),
+}
+
+const tmdbSizes = {
+  poster: [92, 154, 185, 342, 500, 780],
+  backdrop: [300, 780, 1280],
+  logo: [92, 154, 185, 300, 500],
+  profile: [185],
+}
+
+/** TMDB artwork URL at the smallest size that's sharp at `width` design pixels. */
+export function tmdb(
+  path: string | undefined,
+  width: number,
+  kind: keyof typeof tmdbSizes = 'poster',
+): string | undefined {
+  if (!path) return undefined
+  const want = width * Math.min(2, window.devicePixelRatio || 1)
+  const sizes = tmdbSizes[kind]
+  const size = sizes.find((s) => s >= want)
+  const largest = { poster: 'w780', backdrop: 'original', logo: 'w500', profile: 'h632' }[kind]
+  return `https://image.tmdb.org/t/p/${size ? `w${size}` : largest}${path}`
 }
