@@ -75,10 +75,11 @@ on `localhost:8099`; the VM forwards that port.
   video output and logs mpv's video state and sway's windows ("video isn't on screen").
   The known cause was sway handing fullscreen from the shell to mpv's new window, so the
   shell is never fullscreen (see the sway config in `install/install.sh`).
-- mpv renders with OpenGL (`--gpu-api=opengl`). The Pi's hardware decoder hands
-  10-bit HEVC over in Broadcom's SAND layout, which its Vulkan driver can't import:
-  with Vulkan those videos play as a blank screen with sound, and the mpv log shows
-  `DRM modifier 0x07 0x4 not available`.
+- mpv decodes HEVC in hardware with `--hwdec=drm-copy`. The decoder outputs
+  Broadcom's SAND layout, which the Vulkan renderer can't import directly (`--hwdec=drm`
+  plays a blank screen with sound; the log says `DRM modifier 0x07 0x4 not available`).
+  OpenGL can import it, but under sway Mesa's EGL picks llvmpipe, so mpv falls back to
+  `wlshm` (all on the CPU). Copying the frames back costs about a quarter of a core.
 - Jellyfin ignores resume points below 5% of the runtime, so stopping early
   doesn't add an item to Continue Watching.
 
