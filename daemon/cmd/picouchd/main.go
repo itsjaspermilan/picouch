@@ -72,12 +72,10 @@ func main() {
 		Device: *cecDevice,
 		Hub:    hub,
 		Key:    func(key string) { api.Key(key) },
-		// Nobody is watching any more: pause rather than play to an empty room.
-		TVOff: func() {
-			pl.Pause()
-			yt.Hide()
-		},
-		Log: slog.Default(),
+		// Nobody is watching any more: stop (the position is saved) and log off,
+		// so turning the TV back on starts at "Who's watching?".
+		TVOff: api.LogOff,
+		Log:   slog.Default(),
 	})
 	api.CEC = tv
 	// If the daemon restarted while YouTube was up, its window is gone: bring the shell back.

@@ -15,7 +15,7 @@ import (
 var validKeys = map[string]bool{
 	"up": true, "down": true, "left": true, "right": true, "select": true,
 	"back": true, "home": true, "menu": true, "playpause": true,
-	"next": true, "previous": true, "stop": true,
+	"next": true, "previous": true, "stop": true, "power": true,
 }
 
 func (s *Server) input(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +34,10 @@ func (s *Server) Key(key string) bool {
 	if !validKeys[key] {
 		return false
 	}
+	if key == "power" {
+		s.LogOff()
+		return true
+	}
 	// While a video is up, the remote drives the player rather than the shell.
 	switch {
 	case s.Player != nil && s.Player.Active():
@@ -50,6 +54,17 @@ func (s *Server) Key(key string) bool {
 		s.Hub.Publish(events.Event{Type: "input", Key: key})
 	}
 	return true
+}
+
+// LogOff stops whatever is playing and sends the shell back to "Who's watching?".
+func (s *Server) LogOff() {
+	if s.Player != nil && s.Player.Active() {
+		s.Player.Stop()
+	}
+	if s.YouTube != nil {
+		s.YouTube.Hide()
+	}
+	s.Hub.Publish(events.Event{Type: "input", Key: "power"})
 }
 
 // eventsSocket streams hub events to the shell UI over a WebSocket.

@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { cubicOut } from 'svelte/easing'
+  import { fly } from 'svelte/transition'
   import { api, ApiError, type Profile } from '../lib/api'
   import { focusable } from '../lib/focus'
   import { nav } from '../lib/nav.svelte'
   import { session } from '../lib/session.svelte'
+  import { play } from '../lib/sound'
   import Avatar from '../components/Avatar.svelte'
   import Button from '../components/Button.svelte'
   import Spinner from '../components/Spinner.svelte'
@@ -11,11 +14,21 @@
   import SignIn from './SignIn.svelte'
   import Welcome from './Welcome.svelte'
 
+  /** Set after a log off: who was watching, focused again and the avatars rise in. */
+  let { loggedOff }: { loggedOff?: string } = $props()
+
   let profiles = $state<Profile[] | null>(null)
   let error = $state('')
   let opening = $state<string | null>(null)
 
-  const lastActive = session.status?.activeProfile?.id ?? session.profile?.id
+  // Decided once, when the screen opens.
+  // svelte-ignore state_referenced_locally
+  const lastActive = loggedOff ?? session.profile?.id ?? session.status?.activeProfile?.id
+
+  function rise(node: Element, { index }: { index: number }) {
+    if (!loggedOff) return { duration: 0 }
+    return fly(node, { y: 60, opacity: 0, delay: 380 + index * 70, duration: 560, easing: cubicOut })
+  }
 
   async function load() {
     error = ''
@@ -34,6 +47,7 @@
     opening = p.id
     try {
       session.profile = await api.activate(p.id)
+      play('logon')
       nav.reset(Home)
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) nav.push(SignIn, { profile: { ...p, signedIn: false } })
@@ -56,9 +70,10 @@
     <Spinner />
   {:else}
     <div class="row" data-focus-group>
-      {#each profiles as p (p.id)}
+      {#each profiles as p, i (p.id)}
         <button
           class="profile"
+          in:rise|global={{ index: i }}
           {@attach focusable({ onSelect: () => choose(p), autofocus: p.id === (lastActive ?? profiles?.[0]?.id) })}
         >
           <div class="ring"><Avatar profile={p} size={220} /></div>

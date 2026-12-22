@@ -15,7 +15,7 @@ let nextId = 1
 class Nav {
   stack = $state<ScreenEntry[]>([])
   /** How the last change moved, so screens can slide the right way. */
-  direction: 'forward' | 'back' | 'reset' = 'reset'
+  direction: 'forward' | 'back' | 'reset' | 'logoff' = 'reset'
 
   push<P extends Record<string, unknown>>(component: Component<P>, props?: P) {
     this.direction = 'forward'
@@ -23,8 +23,8 @@ class Nav {
   }
 
   /** Replace the whole stack, e.g. after signing in. */
-  reset<P extends Record<string, unknown>>(component: Component<P>, props?: P) {
-    this.direction = 'reset'
+  reset<P extends Record<string, unknown>>(component: Component<P>, props?: P, how: 'reset' | 'logoff' = 'reset') {
+    this.direction = how
     this.stack = [{ id: nextId++, component, props: props ?? {} }]
   }
 

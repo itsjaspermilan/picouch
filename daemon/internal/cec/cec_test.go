@@ -226,3 +226,49 @@ func TestPowerOnRetriesWhenTheTVStaysInStandby(t *testing.T) {
 		t.Errorf("state %+v", st)
 	}
 }
+
+func TestHoldingBackMeansHome(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x04, 0x44, 0x91) // tap Back
+	r.recv(0x04, 0x45)
+	r.recv(0x04, 0x44, 0x91) // hold Back
+	r.eventually(t, "home", func() bool { return len(r.gotKeys()) == 2 })
+	r.recv(0x04, 0x44, 0x91) // the TV repeating the held button
+	r.recv(0x04, 0x45)
+	time.Sleep(50 * time.Millisecond)
+	if got := r.gotKeys(); !slices.Equal(got, []string{"back", "home"}) {
+		t.Errorf("keys = %v", got)
+	}
+}
+
+func TestBackWithoutReleases(t *testing.T) {
+	r := newRig(t)
+	// This TV never sends User Control Released: Back can't wait for one.
+	r.recv(0x04, 0x44, 0x0d)
+	if got := r.gotKeys(); !slices.Equal(got, []string{"back"}) {
+		t.Fatalf("keys = %v", got)
+	}
+	// Held: it repeats the press until long enough for Home.
+	for start := time.Now(); time.Since(start) < longPress+100*time.Millisecond; {
+		time.Sleep(200 * time.Millisecond)
+		r.recv(0x04, 0x44, 0x0d)
+	}
+	if got := r.gotKeys(); !slices.Equal(got, []string{"back", "home"}) {
+		t.Errorf("keys = %v", got)
+	}
+}
+
+func TestPowerButtonAndStandbyLogOff(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x04, 0x44, 0x6c)
+	r.recv(0x04, 0x45)
+	if got := r.gotKeys(); !slices.Equal(got, []string{"power"}) {
+		t.Errorf("keys = %v", got)
+	}
+	_ = r.c.Standby()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.offs != 1 {
+		t.Errorf("TVOff called %d times after Standby", r.offs)
+	}
+}

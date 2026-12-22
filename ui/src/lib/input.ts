@@ -1,8 +1,9 @@
 import { focusEngine } from './focus'
+import { play } from './sound'
 
 export type Key =
   | 'up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'home' | 'menu'
-  | 'playpause' | 'next' | 'previous' | 'stop'
+  | 'playpause' | 'next' | 'previous' | 'stop' | 'power'
 
 /** A handler returns true when it consumed the key. Newest handler runs first. */
 export type KeyHandler = (key: Key) => boolean
@@ -22,21 +23,50 @@ export function onKey(handler: KeyHandler, owner?: Element): () => void {
   }
 }
 
+let powerHandler: (() => void) | null = null
+
+/** Power is a log off, whatever is on screen; screens never see it. */
+export function onPower(fn: () => void) {
+  powerHandler = fn
+}
+
 export function dispatchKey(key: Key) {
-  for (let i = handlers.length - 1; i >= 0; i--) {
+  if (key === 'power') return powerHandler?.()
+  const before = focusEngine.current
+  let handled = false
+  let moved: boolean | null = null
+  for (let i = handlers.length - 1; i >= 0 && !handled; i--) {
     const { handler, owner } = handlers[i]
     if (owner && (!owner.isConnected || owner.closest('[inert]'))) continue
-    if (handler(key)) return
+    handled = handler(key)
+  }
+  if (!handled) {
+    switch (key) {
+      case 'up':
+      case 'down':
+      case 'left':
+      case 'right':
+        moved = focusEngine.move(key)
+        break
+      case 'select':
+        handled = focusEngine.select()
+        break
+    }
   }
   switch (key) {
     case 'up':
     case 'down':
     case 'left':
     case 'right':
-      focusEngine.move(key)
+      if (focusEngine.current !== before) play('move')
+      else if (moved === false) play('bump')
       break
     case 'select':
-      focusEngine.select()
+      if (handled) play('select')
+      break
+    case 'back':
+    case 'home':
+      if (handled) play('back')
       break
   }
 }
@@ -59,16 +89,43 @@ const keyboardMap: Record<string, Key> = {
   MediaTrackNext: 'next',
   MediaTrackPrevious: 'previous',
   MediaStop: 'stop',
+  Power: 'power',
+  PowerOff: 'power',
+  Standby: 'power',
 }
+
+/** Holding Back this long means Home, like on the TV remote. */
+const longPress = 700
 
 /** Wires up the physical keyboard and the daemon's remote-input stream. */
 export function startInput() {
+  // Back waits for the key to come up: released quickly it's Back, held it's Home.
+  let backHeld: { code: string; timer: number } | null = null
   window.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return
     const key = keyboardMap[e.key]
     if (!key) return
     e.preventDefault()
+    if (key === 'back') {
+      if (e.repeat || backHeld) return
+      const held = {
+        code: e.code,
+        timer: window.setTimeout(() => {
+          if (backHeld !== held) return
+          backHeld = null
+          dispatchKey('home')
+        }, longPress),
+      }
+      backHeld = held
+      return
+    }
     dispatchKey(key)
+  })
+  window.addEventListener('keyup', (e) => {
+    if (!backHeld || e.code !== backHeld.code) return
+    clearTimeout(backHeld.timer)
+    backHeld = null
+    dispatchKey('back')
   })
   connectEvents()
 }

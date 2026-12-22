@@ -26,7 +26,7 @@ func (f *fakePlayer) Play(id string, fromStart bool) error {
 	f.played = append(f.played, id)
 	return nil
 }
-func (f *fakePlayer) Stop()               {}
+func (f *fakePlayer) Stop()               { f.cmds = append(f.cmds, "stop") }
 func (f *fakePlayer) Key(key string)      { f.keys = append(f.keys, key) }
 func (f *fakePlayer) State() player.State { return player.State{State: "playing"} }
 func (f *fakePlayer) Active() bool        { return f.active }
@@ -57,6 +57,12 @@ func TestRemoteDrivesThePlayerWhileItIsActive(t *testing.T) {
 	}
 	if len(fp.keys) != 1 || fp.keys[0] != "left" {
 		t.Errorf("player keys = %v", fp.keys)
+	}
+
+	// Power logs off: playback stops and the shell goes back to the profiles.
+	api.call("POST", "/api/input", `{"key":"power"}`, nil)
+	if ev := <-shell; ev.Key != "power" || len(fp.cmds) != 1 || fp.cmds[0] != "stop" {
+		t.Errorf("power: shell got %+v, player cmds %v", ev, fp.cmds)
 	}
 
 	if code := api.call("POST", "/api/player/play", `{"id":"../../etc"}`, nil); code != 400 {

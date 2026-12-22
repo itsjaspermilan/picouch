@@ -17,6 +17,7 @@ KEYS = (
     "next",
     "previous",
     "stop",
+    "power",
 )
 # Friendly aliases people tend to type in automations.
 KEY_ALIASES = {"ok": "select", "enter": "select", "play_pause": "playpause", "prev": "previous"}

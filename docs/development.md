@@ -119,9 +119,12 @@ and is the adapter's only follower, so don't run `cec-client`/libCEC alongside i
 
 - TV remote buttons arrive as `<User Control Pressed>` and go through the same key
   router as every other remote. Held arrows repeat even on TVs that don't repeat presses.
+  Holding Back for 0.7s means Home. The remote's power button (if the TV forwards it)
+  logs off to "Who's watching?".
 - Starting playback or opening YouTube sends `<Image View On>` and `<Active Source>`
   (One Touch Play), so playing from a phone or Home Assistant turns the TV on.
-- When the TV goes to standby, playback and YouTube pause.
+- When the TV goes to standby (or PiCouch turns it off), playback stops with its
+  position saved, YouTube hides and PiCouch logs off to "Who's watching?".
 - `GET /api/cec` shows the adapter, physical address, TV power (`on`, `standby` or
   `unknown`) and whether the TV is showing PiCouch. `POST /api/tv/power {"on": true}`
   turns the TV on (and over to PiCouch); `false` turns it off.

@@ -4,10 +4,11 @@
   import { cubicOut } from 'svelte/easing'
   import type { TransitionConfig } from 'svelte/transition'
   import { focusEngine, focusScope } from './lib/focus'
-  import { onEvent, onKey, startInput } from './lib/input'
+  import { onEvent, onKey, onPower, startInput } from './lib/input'
   import { nav } from './lib/nav.svelte'
   import { player } from './lib/player.svelte'
   import { session } from './lib/session.svelte'
+  import { play, soundsWhen, warmUpSounds } from './lib/sound'
   import { toast } from './lib/toast.svelte'
   import Toast from './components/Toast.svelte'
   import Home from './screens/Home.svelte'
@@ -20,6 +21,10 @@
   // drifts left (see .below). Starting over (Home, profile switch) cross-fades.
   const slide = 140
   function screenIn(_: HTMLElement): TransitionConfig {
+    // Logging off: the old screen sinks away first, then "Who's watching?" settles in.
+    if (nav.direction === 'logoff') {
+      return { delay: 260, duration: 520, easing: cubicOut, css: (t) => `opacity: ${t}; transform: scale(${1.06 - 0.06 * t})` }
+    }
     if (nav.direction === 'reset') {
       return { duration: 320, easing: cubicOut, css: (t) => `opacity: ${t}; transform: scale(${0.98 + 0.02 * t})` }
     }
@@ -29,6 +34,13 @@
     // Leaving now: stop taking focus and keys while it animates away.
     node.inert = true
     focusEngine.popScope(node)
+    if (nav.direction === 'logoff') {
+      return {
+        duration: 480,
+        easing: cubicOut,
+        css: (t, u) => `opacity: ${t}; transform: scale(${1 - 0.12 * u}); filter: blur(${u * 14}px) brightness(${1 - 0.5 * u})`,
+      }
+    }
     if (nav.direction === 'reset') return { duration: 220, css: (t) => `opacity: ${t}` }
     return { duration: 320, easing: cubicOut, css: (t, u) => `opacity: ${t}; transform: translateX(${u * slide}px)` }
   }
@@ -61,9 +73,22 @@
     return Profiles
   }
 
+  /** Power button: stop for the night and hand the TV back to "Who's watching?". */
+  function logOff() {
+    const last = session.profile
+    if (!last) return
+    session.profile = null
+    play('logoff')
+    nav.reset(Profiles, { loggedOff: last.id }, 'logoff')
+  }
+
   onMount(() => {
     player.start()
+    // The shell is hidden behind a video, so it stays quiet then.
+    soundsWhen(() => player.state.state === 'idle')
+    warmUpSounds()
     startInput()
+    onPower(logOff)
     // Lowest-priority handler: screens can override by registering their own.
     const off = onKey((key) => {
       if (key === 'back') return nav.back()

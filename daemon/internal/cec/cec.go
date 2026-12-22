@@ -55,6 +55,7 @@ var uiCommands = map[byte]string{
 	0x0a: "menu",      // Setup Menu
 	0x0b: "menu",      // Contents Menu
 	0x0d: "back",      // Exit
+	0x40: "power",     // Power
 	0x10: "home",      // Media Top Menu
 	0x11: "menu",      // Media Context-sensitive Menu
 	0x35: "menu",      // Display Information
@@ -66,6 +67,8 @@ var uiCommands = map[byte]string{
 	0x4b: "next",      // Forward
 	0x4c: "previous",  // Backward
 	0x61: "playpause", // Pause-Play Function
+	0x6b: "power",     // Power Toggle Function
+	0x6c: "power",     // Power Off Function
 	0x91: "back",      // Return (Samsung and others)
 }
 
@@ -76,6 +79,11 @@ const (
 	repeatDelay = 600 * time.Millisecond
 	repeatEvery = 180 * time.Millisecond
 	repeatMax   = 8 * time.Second
+
+	// Holding Back this long means Home.
+	longPress = 700 * time.Millisecond
+	// Presses closer together than this are the TV repeating a held button.
+	repeatGap = 600 * time.Millisecond
 
 	pollEvery   = time.Minute
 	wakeRetries = 2
@@ -131,6 +139,11 @@ type Controller struct {
 	held     string
 	heldAt   time.Time
 	repeater *time.Timer
+
+	// A Back press in progress (see pressBack).
+	back backPress
+	// Whether this TV sends User Control Released; until it does, Back can't wait for one.
+	sawRelease bool
 
 	// After PowerOn, check the TV really came on: TVs ignore Image View On while
 	// they are still going into standby. waking counts the retries left.
@@ -275,9 +288,7 @@ func (c *Controller) handle(m []byte) {
 			c.press(args[0])
 		}
 	case opUserControlRelease:
-		c.mu.Lock()
-		c.stopRepeatLocked()
-		c.mu.Unlock()
+		c.release()
 	case opGivePowerStatus:
 		_ = c.send(from, opReportPowerStatus, 0x00)
 	case opMenuRequest:
@@ -368,9 +379,23 @@ func (c *Controller) setTV(tv string, active *bool) {
 	}
 }
 
+type backPress struct {
+	down     bool
+	deferred bool // "back" waits for the release; otherwise it was sent on press
+	fired    bool // "home" was sent
+	start    time.Time
+	last     time.Time
+	timer    *time.Timer
+}
+
 func (c *Controller) press(code byte) {
 	key, ok := uiCommands[code]
+	if ok && key == "back" {
+		c.pressBack()
+		return
+	}
 	c.mu.Lock()
+	pending := c.endBackLocked()
 	c.stopRepeatLocked()
 	if ok && repeats[key] {
 		c.held = key
@@ -378,9 +403,88 @@ func (c *Controller) press(code byte) {
 		c.repeater = time.AfterFunc(repeatDelay, c.repeat)
 	}
 	c.mu.Unlock()
+	if pending {
+		c.opts.Key("back")
+	}
 	if ok {
 		c.opts.Key(key)
 	}
+}
+
+// pressBack makes a short press Back and a long press Home. TVs that send a
+// release get Back on release, or Home once held for longPress. TVs that never
+// send one get Back straight away, and Home too if their repeats last longPress.
+func (c *Controller) pressBack() {
+	now := time.Now()
+	c.mu.Lock()
+	c.stopRepeatLocked()
+	b := &c.back
+	// Waiting for a release, a press is the TV repeating the held button (unless
+	// the release went missing long ago).
+	gap := repeatGap
+	if b.deferred {
+		gap = 2 * repeatGap
+	}
+	if b.down && now.Sub(b.last) < gap {
+		b.last = now
+		home := !b.deferred && !b.fired && now.Sub(b.start) >= longPress
+		if home {
+			b.fired = true
+		}
+		c.mu.Unlock()
+		if home {
+			c.opts.Key("home")
+		}
+		return
+	}
+	pending := c.endBackLocked()
+	*b = backPress{down: true, deferred: c.sawRelease, start: now, last: now}
+	if b.deferred {
+		b.timer = time.AfterFunc(longPress, c.holdBack)
+	}
+	deferred := b.deferred
+	c.mu.Unlock()
+	if pending {
+		c.opts.Key("back")
+	}
+	if !deferred {
+		c.opts.Key("back")
+	}
+}
+
+func (c *Controller) holdBack() {
+	c.mu.Lock()
+	b := &c.back
+	home := b.down && b.deferred && !b.fired
+	if home {
+		b.fired = true
+	}
+	c.mu.Unlock()
+	if home {
+		c.opts.Key("home")
+	}
+}
+
+func (c *Controller) release() {
+	c.mu.Lock()
+	c.sawRelease = true
+	c.stopRepeatLocked()
+	pending := c.endBackLocked()
+	c.mu.Unlock()
+	if pending {
+		c.opts.Key("back")
+	}
+}
+
+// endBackLocked finishes a Back press, reporting whether "back" still needs sending.
+func (c *Controller) endBackLocked() bool {
+	b := &c.back
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	pending := b.down && b.deferred && !b.fired
+	c.back = backPress{}
+	return pending
 }
 
 func (c *Controller) repeat() {
@@ -459,6 +563,7 @@ func (c *Controller) Standby() error {
 	}
 	no := false
 	c.setTV("standby", &no)
+	c.opts.TVOff()
 	return nil
 }
 
