@@ -4,19 +4,43 @@ import (
 	"net/http"
 
 	"github.com/itsjaspermilan/picouch/daemon/internal/config"
+	"github.com/itsjaspermilan/picouch/daemon/internal/player"
 )
 
-// settings are the device-wide preferences shown in the shell's Settings screen.
+// settings are the device-wide preferences. Settings in the shell and the
+// player's own panels both change them.
 type settings struct {
 	LevelVolume bool `json:"levelVolume"`
+	// SubtitleSize is one of player.SubtitleSizes ("" is normal).
+	SubtitleSize string `json:"subtitleSize"`
 }
 
 func (s *Server) currentSettings() settings {
-	return settings{LevelVolume: !s.Store.Get().VolumeLevelingOff}
+	st := s.Store.Get()
+	return settings{LevelVolume: !st.VolumeLevelingOff, SubtitleSize: st.SubtitleSize}
 }
 
 // LevelVolume reports whether the player should even out loudness.
 func (s *Server) LevelVolume() bool { return s.currentSettings().LevelVolume }
+
+// SetLevelVolume saves whether the player evens out loudness.
+func (s *Server) SetLevelVolume(on bool) error {
+	return s.Store.Update(func(st *config.State) error {
+		st.VolumeLevelingOff = !on
+		return nil
+	})
+}
+
+// SubtitleSize is the subtitle size picked in the player.
+func (s *Server) SubtitleSize() string { return s.currentSettings().SubtitleSize }
+
+// SetSubtitleSize saves the subtitle size.
+func (s *Server) SetSubtitleSize(size string) error {
+	return s.Store.Update(func(st *config.State) error {
+		st.SubtitleSize = size
+		return nil
+	})
+}
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.currentSettings())
@@ -25,9 +49,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 // setSettings changes the settings present in the body and returns them all.
 func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		LevelVolume *bool `json:"levelVolume"`
+		LevelVolume  *bool   `json:"levelVolume"`
+		SubtitleSize *string `json:"subtitleSize"`
 	}
-	if err := readJSON(r, &req); err != nil {
+	if err := readJSON(r, &req); err != nil || (req.SubtitleSize != nil && !player.ValidSubtitleSize(*req.SubtitleSize)) {
 		writeError(w, http.StatusBadRequest, "invalid settings")
 		return
 	}
@@ -35,14 +60,17 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 		if req.LevelVolume != nil {
 			st.VolumeLevelingOff = !*req.LevelVolume
 		}
+		if req.SubtitleSize != nil {
+			st.SubtitleSize = *req.SubtitleSize
+		}
 		return nil
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save settings")
 		return
 	}
-	if req.LevelVolume != nil && s.Player != nil {
-		s.Player.RefreshAudioFilter()
+	if (req.LevelVolume != nil || req.SubtitleSize != nil) && s.Player != nil {
+		s.Player.ApplySettings()
 	}
 	writeJSON(w, http.StatusOK, s.currentSettings())
 }

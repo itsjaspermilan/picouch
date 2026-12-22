@@ -21,7 +21,9 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 - **Easy to use.** Big artwork, one obvious action per screen, and a remote that
   always behaves the same way. No file browsers, add-ons or skins to manage.
 - **Made for Jellyfin.** Resume and Next Up work properly, with skip intro/credits,
-  trickplay thumbnails and hardware HEVC playback.
+  trickplay thumbnails and hardware HEVC playback. The player has the controls you'd
+  expect from a streaming app: subtitle and audio tracks, subtitle size and timing,
+  audio sync, playback speed, and an Up Next card.
 - **Profiles that follow you.** Picking a profile switches Jellyfin, Seerr and YouTube at once.
 - **Requests built in.** A Discover tab to browse what's trending, moods, genres, studios and decades — or roll the dice — and request anything missing via Seerr. Search covers your library and everything you could request.
 - **YouTube, signed in per person.** YouTube's TV app with each profile's own Google

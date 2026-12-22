@@ -31,7 +31,7 @@ func (f *fakePlayer) Stop()               { f.cmds = append(f.cmds, "stop") }
 func (f *fakePlayer) Key(key string)      { f.keys = append(f.keys, key) }
 func (f *fakePlayer) State() player.State { return player.State{State: "playing"} }
 func (f *fakePlayer) Active() bool        { return f.active }
-func (f *fakePlayer) RefreshAudioFilter() { f.cmds = append(f.cmds, "af") }
+func (f *fakePlayer) ApplySettings()      { f.cmds = append(f.cmds, "settings") }
 
 func TestRemoteDrivesThePlayerWhileItIsActive(t *testing.T) {
 	store, err := config.Open(filepath.Join(t.TempDir(), "state.json"))
@@ -94,12 +94,18 @@ func TestVolumeLevelingSetting(t *testing.T) {
 	if api.srv.LevelVolume() || !api.store.Get().VolumeLevelingOff {
 		t.Error("setting not saved")
 	}
-	if len(fp.cmds) != 1 || fp.cmds[0] != "af" {
+	if len(fp.cmds) != 1 || fp.cmds[0] != "settings" {
 		t.Errorf("player not told: %v", fp.cmds)
 	}
 	// Other settings in later PUTs leave it alone.
 	api.call("PUT", "/api/settings", `{}`, &got)
-	if got.LevelVolume {
-		t.Error("an empty PUT turned levelling back on")
+	if got.LevelVolume || len(fp.cmds) != 1 {
+		t.Errorf("an empty PUT changed something: %+v %v", got, fp.cmds)
+	}
+	if code := api.call("PUT", "/api/settings", `{"subtitleSize":"huge"}`, nil); code != http.StatusBadRequest {
+		t.Errorf("unknown subtitle size: %d", code)
+	}
+	if api.call("PUT", "/api/settings", `{"subtitleSize":"large"}`, &got); got.SubtitleSize != "large" || api.srv.SubtitleSize() != "large" {
+		t.Errorf("subtitle size not saved: %+v", got)
 	}
 }

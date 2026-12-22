@@ -41,11 +41,21 @@ type Options struct {
 	Log        *slog.Logger
 	// Accent returns the active profile's theme colour (#rrggbb, or "" for the default).
 	Accent func() string
-	// LevelVolume reports whether to even out loudness between and within videos.
-	LevelVolume func() bool
+	// Settings holds the device-wide preferences the player reads and changes.
+	Settings Settings
 
 	launch func(ctx context.Context) (conn, error)
 	now    func() time.Time
+}
+
+// Settings are device-wide preferences, saved by the daemon.
+type Settings interface {
+	// LevelVolume reports whether to even out loudness between and within videos.
+	LevelVolume() bool
+	SetLevelVolume(on bool) error
+	// SubtitleSize is one of the SubtitleSizes names ("" means normal).
+	SubtitleSize() string
+	SetSubtitleSize(size string) error
 }
 
 // State is what the shell knows about playback.
@@ -121,11 +131,19 @@ type session struct {
 	scrub        *float64
 	scrubPresses int
 	lastScrubKey time.Time
-	menu         *menuView
-	menuTracks   [2][]track
 	skipped      map[int]bool
 	upNextFrom   float64 // position when the Up Next card appeared; 0 when hidden
 	upNextClosed bool
+	upNextFocus  int // focused Up Next button: upNextCredits or upNextPlay
+
+	// The control row under the scrub bar and the panels it opens.
+	focus   focusArea
+	control int      // focused button in the control row
+	panels  []*panel // open panels, innermost last
+	info    []infoRow
+	infoAt  time.Time
+
+	speed, subDelay, audioDelay float64
 
 	// Is the picture on screen? See checkVideoShown.
 	loadedAt   time.Time
@@ -373,8 +391,9 @@ func (p *Player) onExit(c conn) {
 // --- starting and stopping -------------------------------------------------
 
 type restart struct {
-	at         float64
-	audio, sub int
+	at                          float64
+	audio, sub                  int
+	speed, subDelay, audioDelay float64
 }
 
 func (p *Player) begin(jf *jellyfin.Client, userID, id string, fromStart bool, rs *restart) {
@@ -463,7 +482,7 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 	s := &session{
 		jf: jf, userID: userID, item: item, src: src,
 		playSession: info.PlaySessionID, start: start,
-		audio: -1, sub: -1,
+		audio: -1, sub: -1, speed: 1,
 		tiles: map[int]image.Image{}, fetching: map[int]bool{}, skipped: map[int]bool{},
 		dur: float64(item.RunTimeTicks) / 1e7,
 	}
@@ -479,6 +498,7 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 	}
 	if rs != nil {
 		s.audio, s.sub = rs.audio, rs.sub
+		s.speed, s.subDelay, s.audioDelay = rs.speed, rs.subDelay, rs.audioDelay
 	} else {
 		if src.DefaultAudioStreamIndex != nil {
 			s.audio = *src.DefaultAudioStreamIndex
@@ -542,6 +562,12 @@ func (p *Player) load() {
 		}
 	}
 	opts = append(opts, "force-media-title="+optValue(s.title))
+	// Options given to loadfile only last for this file, even when changed while it plays.
+	opts = append(opts,
+		"speed="+fmtFloat(s.speed),
+		"sub-delay="+fmtFloat(s.subDelay),
+		"audio-delay="+fmtFloat(s.audioDelay),
+		"sub-scale="+fmtFloat(p.subtitleScale()))
 	if p.levelVolume() {
 		opts = append(opts, "af="+optValue(levelFilter))
 	}
@@ -564,23 +590,36 @@ func (p *Player) load() {
 const levelFilter = "lavfi=[dynaudnorm=f=500:g=31:p=0.9:m=10]"
 
 func (p *Player) levelVolume() bool {
-	return p.opts.LevelVolume != nil && p.opts.LevelVolume()
+	return p.opts.Settings != nil && p.opts.Settings.LevelVolume()
 }
 
-// RefreshAudioFilter applies a change to the volume levelling setting to the
-// video that is playing.
-func (p *Player) RefreshAudioFilter() {
+func (p *Player) subtitleScale() float64 {
+	if p.opts.Settings == nil {
+		return 1
+	}
+	return subtitleScale(p.opts.Settings.SubtitleSize())
+}
+
+// ApplySettings applies changed device settings to the video that is playing.
+func (p *Player) ApplySettings() {
 	p.post(func() {
 		if p.s == nil {
 			return
 		}
-		af := ""
-		if p.levelVolume() {
-			af = levelFilter
-		}
-		_, _ = p.command("set_property", "af", af)
+		p.applyAudioFilter()
+		_, _ = p.command("set_property", "sub-scale", p.subtitleScale())
 	})
 }
+
+func (p *Player) applyAudioFilter() {
+	af := ""
+	if p.levelVolume() {
+		af = levelFilter
+	}
+	_, _ = p.command("set_property", "af", af)
+}
+
+func fmtFloat(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // optValue quotes a loadfile option value so commas can't split it.
 func optValue(v string) string {
@@ -918,6 +957,9 @@ func (p *Player) tick() {
 	if p.updateUpNext() {
 		return
 	}
+	if n := len(s.panels); n > 0 && s.panels[n-1].title == "Info" && now.Sub(s.infoAt) >= time.Second {
+		p.refreshInfo()
+	}
 	p.redraw()
 }
 
@@ -950,8 +992,9 @@ func (p *Player) updateUpNext() bool {
 		s.upNextFrom = 0
 	case s.upNextFrom == 0 && s.pos >= at:
 		s.upNextFrom = s.pos
+		s.upNextFocus = upNextPlay
 	}
-	if s.upNextFrom > 0 && s.scrub == nil && s.pos >= s.upNextDeadline()-0.25 && s.upNextDeadline() < s.dur-0.5 {
+	if s.upNextFrom > 0 && s.scrub == nil && len(s.panels) == 0 && s.pos >= s.upNextDeadline()-0.25 && s.upNextDeadline() < s.dur-0.5 {
 		p.playNext(true)
 		return true
 	}
@@ -1047,113 +1090,6 @@ func (p *Player) reporter() {
 	}
 }
 
-// --- keys ------------------------------------------------------------------
-
-func (p *Player) key(k string) {
-	s := p.s
-	if s == nil || !s.loaded {
-		switch k {
-		case "back", "stop":
-			p.stop()
-		case "home":
-			p.stop()
-			p.publishHome()
-		}
-		return
-	}
-	p.autoplays = 0
-	now := p.opts.now()
-	switch k {
-	case "home":
-		p.stop()
-		p.publishHome()
-		return
-	case "stop":
-		p.stop()
-		return
-	case "playpause":
-		p.togglePause()
-	case "next":
-		if s.next != nil {
-			p.playNext(false)
-			return
-		}
-	case "previous":
-		p.seek(0)
-	case "menu":
-		if s.menu != nil {
-			s.menu = nil
-		} else {
-			p.openMenu()
-		}
-	default:
-		if p.navKey(s, k, now) {
-			return
-		}
-	}
-	p.redraw()
-}
-
-// navKey handles the arrows, select and back. It reports whether playback ended.
-func (p *Player) navKey(s *session, k string, now time.Time) bool {
-	if s.menu != nil {
-		p.menuKey(s, k)
-		return false
-	}
-	if s.scrub != nil {
-		switch k {
-		case "left":
-			p.scrubBy(-1)
-		case "right":
-			p.scrubBy(1)
-		case "select":
-			p.commitScrub()
-		case "back", "up", "down":
-			s.scrub = nil
-			s.osdUntil = now.Add(osdTimeout)
-		}
-		return false
-	}
-	skip, _ := s.skipSegment()
-	upNext := s.upNextFrom > 0
-	osd := s.paused || now.Before(s.osdUntil)
-	switch k {
-	case "select":
-		switch {
-		case skip >= 0:
-			s.skipped[skip] = true
-			p.seek(float64(s.segments[skip].EndTicks) / 1e7)
-		case upNext:
-			p.playNext(false)
-			return true
-		default:
-			p.togglePause()
-		}
-	case "left":
-		p.scrubBy(-1)
-	case "right":
-		p.scrubBy(1)
-	case "up":
-		s.osdUntil = now.Add(osdTimeout)
-	case "down":
-		p.openMenu()
-	case "back":
-		switch {
-		case upNext:
-			s.upNextClosed = true
-			s.upNextFrom = 0
-		case skip >= 0 && !osd:
-			s.skipped[skip] = true
-		case osd && !s.paused:
-			s.osdUntil = time.Time{}
-		default:
-			p.stop()
-			return true
-		}
-	}
-	return false
-}
-
 func (p *Player) publishHome() {
 	if p.opts.Hub != nil {
 		p.opts.Hub.Publish(events.Event{Type: "input", Key: "home"})
@@ -1218,66 +1154,6 @@ func (p *Player) commitScrub() {
 	s.osdUntil = p.opts.now().Add(osdTimeout)
 }
 
-func (p *Player) openMenu() {
-	s := p.s
-	audio, subs := tracksOf(s.src, "Audio"), tracksOf(s.src, "Subtitle")
-	s.menuTracks = [2][]track{audio, subs}
-	m := &menuView{Col: 1}
-	for i, list := range s.menuTracks {
-		cur := s.audio
-		title := "Audio"
-		if i == 1 {
-			cur, title = s.sub, "Subtitles"
-		}
-		col := menuColumn{Title: title, Selected: -1}
-		for j, t := range list {
-			col.Items = append(col.Items, t.Label)
-			if t.Index == cur {
-				col.Selected, col.Row = j, j
-			}
-		}
-		m.Columns = append(m.Columns, col)
-	}
-	if len(audio) == 0 {
-		m.Columns, s.menuTracks = m.Columns[1:], [2][]track{subs}
-		m.Col = 0
-	}
-	s.menu = m
-	s.osdUntil = time.Time{}
-}
-
-func (p *Player) menuKey(s *session, k string) {
-	m := s.menu
-	col := &m.Columns[m.Col]
-	switch k {
-	case "up":
-		if col.Row == 0 {
-			s.menu = nil
-			return
-		}
-		col.Row--
-	case "down":
-		col.Row = min(col.Row+1, len(col.Items)-1)
-	case "left":
-		m.Col = max(0, m.Col-1)
-	case "right":
-		m.Col = min(len(m.Columns)-1, m.Col+1)
-	case "back":
-		s.menu = nil
-	case "select":
-		if col.Row < 0 || col.Row >= len(s.menuTracks[m.Col]) {
-			return
-		}
-		t := s.menuTracks[m.Col][col.Row]
-		s.menu = nil
-		if col.Title == "Audio" {
-			p.setAudio(t)
-		} else {
-			p.setSub(t)
-		}
-	}
-}
-
 func (p *Player) flash(msg string) {
 	s := p.s
 	s.msg, s.msgUntil = msg, p.opts.now().Add(2500*time.Millisecond)
@@ -1331,7 +1207,7 @@ func (p *Player) setSub(t track) {
 // restart reopens a transcode with new stream choices at the current position.
 func (p *Player) restart() {
 	s := p.s
-	rs := &restart{at: s.pos, audio: s.audio, sub: s.sub}
+	rs := &restart{at: s.pos, audio: s.audio, sub: s.sub, speed: s.speed, subDelay: s.subDelay, audioDelay: s.audioDelay}
 	p.begin(s.jf, s.userID, s.item.ID, false, rs)
 }
 
@@ -1371,23 +1247,53 @@ func (p *Player) addExternalSub(rel string) {
 func (p *Player) view() view {
 	s := p.s
 	now := p.opts.now()
+	shown := s.controlsShown(now)
 	v := view{
 		Title: s.title, Context: s.ctx,
 		Pos: s.pos, Dur: s.dur, Paused: s.paused, Loading: s.buffering,
-		ShowBar: s.paused || now.Before(s.osdUntil),
+		ShowBar: shown,
 		Scrub:   s.scrub, Now: now,
-		Menu: s.menu,
+		Control: -1,
 	}
 	if p.opts.Accent != nil {
 		v.Accent = p.opts.Accent()
 	}
+	if shown && s.scrub == nil {
+		for _, c := range s.controls() {
+			v.Controls = append(v.Controls, c.label)
+		}
+		if s.focus == focusRow {
+			v.Control = max(0, min(s.control, len(v.Controls)-1))
+		}
+	}
 	if _, label := s.skipSegment(); label != "" {
 		v.Skip = label
+		v.SkipFocused = !(shown && s.focus == focusRow)
 	}
 	if s.upNextFrom > 0 && s.next != nil {
 		title, _ := describe(s.next)
 		secs := int(math.Ceil(s.upNextDeadline() - s.pos))
-		v.UpNext = &upNextView{Title: title, Context: episodeCode(s.next), Seconds: max(secs, 0), Image: s.nextImage != nil}
+		u := &upNextView{Title: title, Context: episodeCode(s.next), Seconds: max(secs, 0), Image: s.nextImage != nil, Focus: -1}
+		if span := s.upNextDeadline() - s.upNextFrom; span > 0 {
+			u.Progress = math.Max(0, math.Min(1, (s.pos-s.upNextFrom)/span))
+		}
+		if s.upNextFocused(now) {
+			u.Focus = s.upNextFocus
+		}
+		v.UpNext = u
+	}
+	if n := len(s.panels); n > 0 {
+		pn := s.panels[n-1]
+		pv := &panelView{Title: pn.title, Items: pn.items(), Row: pn.row}
+		var path []string
+		for _, q := range s.panels[:n-1] {
+			path = append(path, q.title)
+		}
+		pv.Path = strings.Join(path, " › ")
+		if pn.row >= 0 && pn.row < len(pv.Items) {
+			pv.Hint = pv.Items[pn.row].hint
+		}
+		v.Panel = pv
 	}
 	if now.Before(s.msgUntil) {
 		v.Message = s.msg

@@ -80,6 +80,17 @@ on `localhost:8099`; the VM forwards that port.
   plays a blank screen with sound; the log says `DRM modifier 0x07 0x4 not available`).
   OpenGL can import it, but under sway Mesa's EGL picks llvmpipe, so mpv falls back to
   `wlshm` (all on the CPU). Copying the frames back costs about a quarter of a core.
+- Player controls (`daemon/internal/player/controls.go`): OK or Up shows the scrub bar
+  (◀▶ scrub, OK pauses); Down (or the remote's menu key) moves to the control row under it:
+  Subtitles · Audio · Speed · Info · Next episode. OK opens a panel on the right, where
+  ▲▼ move, OK picks, ▶ opens a submenu (Subtitles › Size), ◀▶ change a value (subtitle
+  timing, audio sync; OK resets it) and Back goes up one level. Speed and sync are
+  per-video (passed as loadfile options, so they reset with the next file); subtitle
+  size and "Even out volume" are device settings. Info shows what mpv is actually
+  doing (resolution, codec, hardware or software decoding, bitrate, dropped frames).
+- The focused button is white with an accent ring. The Up Next card's buttons (Watch
+  credits · Play now) only look focused when OK goes to them, i.e. while the controls
+  are hidden; its countdown pauses while a panel is open.
 - Jellyfin ignores resume points below 5% of the runtime, so stopping early
   doesn't add an item to Continue Watching.
 
@@ -93,8 +104,9 @@ on `localhost:8099`; the VM forwards that port.
   `@property`, so it fades between colours. "Who's watching?" switches to the colour of
   whoever has focus. Use `var(--accent)` or `color-mix()` with it, never a fixed amber.
 - The player OSD (bar, Up Next, menu checks) uses the active profile's accent too.
-- Device-wide settings live at `GET/PUT /api/settings` (`{"levelVolume": true}`; PUT
-  changes only the fields it sends). "Even out volume" (on by default) runs mpv's audio
+- Device-wide settings live at `GET/PUT /api/settings`
+  (`{"levelVolume": true, "subtitleSize": ""}`; PUT changes only the fields it sends;
+  sizes are `small`, `""`, `large` and `larger`). "Even out volume" (on by default) runs mpv's audio
   through `dynaudnorm` with a 15 s window, which costs a few percent of a core;
   `loudnorm` sounds similar but costs about 30% of a core on the Pi. Toggling it
   applies to the video that's playing.

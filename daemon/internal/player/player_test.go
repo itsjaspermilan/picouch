@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,6 +146,18 @@ func (f *fakeMPV) Events() <-chan mpv.Event { return f.events }
 func (f *fakeMPV) Done() <-chan struct{}    { return f.done }
 func (f *fakeMPV) Close() error             { return nil }
 
+// findProp returns the last set_property command for prop.
+func (f *fakeMPV) findProp(prop string) []any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.cmds) - 1; i >= 0; i-- {
+		if f.cmds[i][0] == "set_property" && f.cmds[i][1] == prop {
+			return f.cmds[i]
+		}
+	}
+	return nil
+}
+
 func (f *fakeMPV) find(name string) []any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -235,8 +246,39 @@ type harness struct {
 	mpv *fakeMPV
 	jf  *fakeServer
 	hub <-chan events.Event
-	// level is what Options.LevelVolume reports.
-	level atomic.Bool
+	settings *fakeSettings
+}
+
+type fakeSettings struct {
+	mu    sync.Mutex
+	level bool
+	size  string
+}
+
+func (f *fakeSettings) LevelVolume() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.level
+}
+
+func (f *fakeSettings) SetLevelVolume(on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.level = on
+	return nil
+}
+
+func (f *fakeSettings) SubtitleSize() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.size
+}
+
+func (f *fakeSettings) SetSubtitleSize(size string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.size = size
+	return nil
 }
 
 func newHarness(t *testing.T) *harness {
@@ -254,8 +296,8 @@ func newHarness(t *testing.T) *harness {
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		launch:     func(context.Context) (conn, error) { return m, nil },
 	})
-	h := &harness{t: t, p: p, mpv: m, jf: jf, hub: sub}
-	p.opts.LevelVolume = h.level.Load
+	h := &harness{t: t, p: p, mpv: m, jf: jf, hub: sub, settings: &fakeSettings{}}
+	p.opts.Settings = h.settings
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { p.Run(ctx); close(done) }()
@@ -405,7 +447,7 @@ func TestEndOfEpisodePlaysNextUnlessDismissed(t *testing.T) {
 		<-done
 		return ok
 	})
-	h2.p.post(func() { h2.p.s.pos = 1340; h2.p.updateUpNext() })
+	h2.p.post(func() { h2.p.s.pos = 1340; h2.p.hideControls(); h2.p.updateUpNext() })
 	h2.p.Key("back")
 	h2.sync()
 	h2.mpv.events <- mpv.Event{Event: "end-file", EntryID: 7, Reason: "eof"}
@@ -523,16 +565,221 @@ func TestTellsTheShellOnceTheResumePointIsSaved(t *testing.T) {
 
 func TestVolumeLevelingFollowsTheSetting(t *testing.T) {
 	h := newHarness(t)
-	h.level.Store(true)
+	h.settings.SetLevelVolume(true)
 	h.startPlaying()
 	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "af=%") || !strings.Contains(opts, "dynaudnorm") {
 		t.Errorf("loadfile options %q don't level the volume", opts)
 	}
 
-	h.level.Store(false)
-	h.p.RefreshAudioFilter()
+	h.settings.SetLevelVolume(false)
+	h.p.ApplySettings()
 	h.sync()
-	if set := h.mpv.find("set_property"); set == nil || set[1] != "af" || set[2] != "" {
+	if set := h.mpv.findProp("af"); set == nil || set[2] != "" {
 		t.Errorf("turning levelling off sent %v", set)
+	}
+}
+
+// keys presses remote keys and waits for the player to handle them.
+func (h *harness) keys(keys ...string) {
+	for _, k := range keys {
+		h.p.Key(k)
+	}
+	h.sync()
+}
+
+// view returns what the OSD would show now.
+func (h *harness) view() view {
+	var v view
+	done := make(chan struct{})
+	h.p.post(func() { v = h.p.view(); close(done) })
+	<-done
+	return v
+}
+
+func labels(items []item) []string {
+	var out []string
+	for _, it := range items {
+		out = append(out, it.label)
+	}
+	return out
+}
+
+func TestControlRowOpensPanels(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+
+	// Down shows the control row; ◀▶ move along it instead of scrubbing.
+	h.keys("down", "right", "left")
+	v := h.view()
+	if want := []string{"Subtitles", "Audio", "Speed", "Info"}; strings.Join(v.Controls[:4], ",") != strings.Join(want, ",") || v.Control != 0 {
+		t.Fatalf("controls %v, focus %d", v.Controls, v.Control)
+	}
+	if v.Scrub != nil || h.mpv.find("seek") != nil {
+		t.Error("moving along the row scrubbed")
+	}
+
+	h.keys("select")
+	v = h.view()
+	if v.Panel == nil || v.Panel.Title != "Subtitles" || v.Panel.Row != 0 {
+		t.Fatalf("panel = %+v", v.Panel)
+	}
+	if got := strings.Join(labels(v.Panel.Items), ","); got != "Off,eng,Size,Timing" {
+		t.Errorf("subtitle items %s", got)
+	}
+	if v.ShowBar || v.Controls != nil {
+		t.Error("the bar stays up behind the panel")
+	}
+
+	// Picking a track closes the panels and switches to it.
+	h.keys("down", "select")
+	if set := h.mpv.findProp("sid"); set == nil || set[2] != 1 {
+		t.Errorf("sid = %v", set)
+	}
+	if v := h.view(); v.Panel != nil || v.ShowBar {
+		t.Error("the panel stayed open after picking a track")
+	}
+
+	// The row remembers its place: Speed is two to the right of Subtitles.
+	h.keys("down", "right", "right", "select")
+	if v := h.view(); v.Panel == nil || v.Panel.Title != "Speed" || v.Panel.Items[v.Panel.Row].label != "Normal" {
+		t.Fatalf("speed panel = %+v", v.Panel)
+	}
+	h.keys("down", "select", "down")
+	if set := h.mpv.findProp("speed"); set == nil || set[2] != 1.25 {
+		t.Errorf("speed = %v", set)
+	}
+	if v := h.view(); v.Controls[2] != "Speed 1.25×" {
+		t.Errorf("row shows %q", v.Controls[2])
+	}
+	// Each file starts at normal speed, whatever the last one played at.
+	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "speed=1,") {
+		t.Errorf("loadfile options %q don't reset the speed", opts)
+	}
+}
+
+func TestPanelSettingsAndSync(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+
+	// Subtitles › Size › Large is saved for the device and applied at once.
+	h.keys("down", "select", "down", "down", "right")
+	v := h.view()
+	if v.Panel.Title != "Size" || v.Panel.Path != "Subtitles" || v.Panel.Items[v.Panel.Row].label != "Normal" {
+		t.Fatalf("size panel = %+v", v.Panel)
+	}
+	h.keys("down", "select")
+	if h.settings.SubtitleSize() != "large" {
+		t.Errorf("size saved as %q", h.settings.SubtitleSize())
+	}
+	if set := h.mpv.findProp("sub-scale"); set == nil || set[2] != 1.25 {
+		t.Errorf("sub-scale = %v", set)
+	}
+	v = h.view()
+	if v.Panel.Title != "Subtitles" || v.Panel.Items[v.Panel.Row].value != "Large" {
+		t.Fatalf("back in %+v", v.Panel)
+	}
+
+	// Timing moves by tenths with ◀▶ and OK resets it.
+	h.keys("down", "right", "right", "right", "left")
+	if set := h.mpv.findProp("sub-delay"); set == nil || set[2] != 0.2 {
+		t.Errorf("sub-delay = %v", set)
+	}
+	if v := h.view(); v.Panel.Items[v.Panel.Row].value != "+0.2 s" || v.Panel.Hint == "" {
+		t.Errorf("timing row %+v", v.Panel.Items[v.Panel.Row])
+	}
+	h.keys("select")
+	if set := h.mpv.findProp("sub-delay"); set[2] != 0.0 {
+		t.Errorf("OK didn't reset the delay: %v", set)
+	}
+
+	// Back leaves the panel for the row; Audio has the volume levelling switch.
+	h.keys("back", "right", "select")
+	v = h.view()
+	if got := strings.Join(labels(v.Panel.Items), ","); v.Panel.Title != "Audio" || !strings.Contains(got, "Even out volume,Audio sync") {
+		t.Fatalf("audio panel %s: %s", v.Panel.Title, got)
+	}
+	// Focus starts on the track in use (Japanese, the second).
+	h.keys("down", "select")
+	if !h.settings.LevelVolume() {
+		t.Error("the switch didn't turn levelling on")
+	}
+	if set := h.mpv.findProp("af"); set == nil || !strings.Contains(set[2].(string), "dynaudnorm") {
+		t.Errorf("af = %v", set)
+	}
+	if v := h.view(); v.Panel == nil {
+		t.Error("a switch shouldn't close the panel")
+	}
+}
+
+func TestInfoPanelShowsWhatMPVPlays(t *testing.T) {
+	h := newHarness(t)
+	h.mpv.props = map[string]string{
+		"video-params":     `{"w":1920,"h":1080,"pixelformat":"yuv420p10"}`,
+		"video-format":     `"hevc"`,
+		"container-fps":    `23.976`,
+		"hwdec-current":    `"drm-copy"`,
+		"audio-codec-name": `"aac"`,
+		"audio-params":     `{"channel-count":6,"samplerate":48000}`,
+		"frame-drop-count": `2`,
+	}
+	h.startPlaying()
+	h.keys("down", "right", "right", "right", "select")
+	v := h.view()
+	var got []string
+	for _, it := range v.Panel.Items {
+		got = append(got, it.label+": "+it.value)
+	}
+	want := []string{
+		"Video: 1920×1080 · HEVC · 10-bit · 23.976 fps",
+		"Decoding: Hardware (drm-copy)",
+		"Audio: AAC · 5.1 · 48 kHz",
+		"Playback: Direct play",
+		"Dropped frames: 2",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("info:\n%s", strings.Join(got, "\n"))
+	}
+	if v.Panel.Row != -1 {
+		t.Error("info rows shouldn't take focus")
+	}
+}
+
+func TestUpNextButtons(t *testing.T) {
+	cardUp := func(t *testing.T) *harness {
+		h := newHarness(t)
+		h.mpv.props = map[string]string{"time-pos": "1340"}
+		h.startPlaying()
+		h.eventually("Up Next card", func() bool { return h.view().UpNext != nil })
+		h.p.post(h.p.hideControls) // the bar shows for a moment when a file starts
+		return h
+	}
+
+	// Play now has focus; ◀ moves to Watch credits and OK there dismisses the card.
+	h := cardUp(t)
+	if f := h.view().UpNext.Focus; f != upNextPlay {
+		t.Errorf("focus %d, want Play now", f)
+	}
+	h.keys("left")
+	if f := h.view().UpNext.Focus; f != upNextCredits {
+		t.Errorf("focus %d after ◀, want Watch credits", f)
+	}
+	h.keys("select")
+	if v := h.view(); v.UpNext != nil || h.p.State().State != "playing" {
+		t.Error("Watch credits didn't dismiss the card")
+	}
+
+	// With the controls up, OK belongs to them, so the card shows no focus.
+	h = cardUp(t)
+	h.keys("up")
+	if f := h.view().UpNext.Focus; f != -1 {
+		t.Errorf("card focused (%d) while the bar has focus", f)
+	}
+	h.keys("select")
+	if set := h.mpv.findProp("pause"); set == nil || h.p.State().State != "playing" {
+		t.Error("OK on the bar should pause, not play the next episode")
+	}
+	h.keys("back", "right", "select")
+	if st := h.waitState("loading"); st.ItemID != nextID {
+		t.Errorf("Play now loaded %q", st.ItemID)
 	}
 }

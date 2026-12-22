@@ -17,6 +17,8 @@ export interface Profile {
 export interface Settings {
   /** Even out loudness between shows and scenes. */
   levelVolume: boolean
+  /** "small", "" (normal), "large" or "larger"; picked in the player's Subtitles panel. */
+  subtitleSize: string
 }
 
 export interface Status {

@@ -12,7 +12,6 @@ const (
 	canvasW = 1920
 	canvasH = 1080
 	safeX   = 96
-	barY    = 968
 )
 
 const (
@@ -27,39 +26,40 @@ const (
 
 // view is everything the OSD shows at one moment.
 type view struct {
-	Title    string // episode or movie title
-	Accent   string // the profile's theme colour (#rrggbb); amber if empty
-	Context  string // e.g. "Futurama · S3 · E1" or "2019 · 2h 12m"
-	Pos, Dur float64
-	Paused   bool
-	Loading  bool
-	ShowBar  bool
-	Scrub    *float64
-	Thumb    bool // a trickplay thumbnail is shown above the scrub position
-	Now      time.Time
-	Skip     string // label of the skip button, if one is showing
-	UpNext   *upNextView
-	Menu     *menuView
-	Message  string
+	Title       string // episode or movie title
+	Accent      string // the profile's theme colour (#rrggbb); amber if empty
+	Context     string // e.g. "Futurama · S3 · E1" or "2019 · 2h 12m"
+	Pos, Dur    float64
+	Paused      bool
+	Loading     bool
+	ShowBar     bool
+	Scrub       *float64
+	Thumb       bool // a trickplay thumbnail is shown above the scrub position
+	Now         time.Time
+	Controls    []string // the control row under the bar
+	Control     int      // focused control; -1 when the bar has focus
+	Skip        string   // label of the skip button, if one is showing
+	SkipFocused bool     // OK presses the skip button
+	UpNext      *upNextView
+	Panel       *panelView
+	Message     string
 }
 
 type upNextView struct {
-	Title   string
-	Context string
-	Seconds int
-	Image   bool
-}
-
-type menuView struct {
-	Columns []menuColumn
-	Col     int
-}
-
-type menuColumn struct {
 	Title    string
-	Items    []string
-	Selected int // item currently in use
-	Row      int // focused row
+	Context  string
+	Seconds  int
+	Progress float64 // how much of the countdown has passed, 0–1
+	Image    bool
+	Focus    int // upNextPlay or upNextCredits; -1 when OK goes elsewhere
+}
+
+type panelView struct {
+	Path  string // the panels it was opened from, e.g. "Subtitles"
+	Title string
+	Items []item
+	Row   int // focused item; -1 for none
+	Hint  string
 }
 
 type rect struct{ X, Y, W, H float64 }
@@ -71,14 +71,21 @@ type layout struct {
 }
 
 const (
+	barY             = 872
+	rowY             = 952 // top of the control row
+	buttonH          = 54.0
 	thumbW, thumbH   = 320.0, 180.0
 	upNextImgW       = 240.0
 	upNextImgH       = 135.0
-	menuVisibleRows  = 8
-	menuRowHeight    = 56.0
-	menuColumnWidth  = 560.0
-	upNextCardWidth  = 600.0
-	upNextCardHeight = 175.0
+	upNextCardWidth  = 640.0
+	upNextCardHeight = 20 + upNextImgH + 20 + buttonH + 24
+	panelX           = 1184.0 // left edge of the side panel
+	panelPad         = 56.0
+	panelTop         = 180.0 // first item
+	panelBottom      = 990.0
+	panelRowH        = 64.0
+	panelInfoH       = 84.0
+	panelGap         = 24.0
 )
 
 func render(v view) (string, layout) {
@@ -89,26 +96,33 @@ func render(v view) (string, layout) {
 	var lay layout
 
 	if v.ShowBar || v.Scrub != nil {
-		b.scrim(820, canvasH, false)
+		b.scrim(700, canvasH, false)
 		b.scrim(0, 110, true)
 		b.text(canvasW-safeX, 64, 9, 30, colorText, 1, fontMono, 0, v.Now.Format("3:04 PM"))
 		drawBar(&b, v, &lay)
-	}
-	if v.Skip != "" && v.Menu == nil {
-		y := 920.0
-		if v.ShowBar || v.Scrub != nil {
-			y = 780
+		if v.Scrub == nil {
+			drawControls(&b, v)
 		}
-		b.pill(canvasW-safeX, y, 9, 30, v.Skip, true)
 	}
-	if v.UpNext != nil && v.Menu == nil && v.Scrub == nil {
+	if v.Skip != "" && v.Panel == nil {
+		y := 1000.0
+		if v.ShowBar || v.Scrub != nil {
+			y = 700
+		}
+		b.pill(canvasW-safeX, y, 3, 30, v.Skip, v.SkipFocused)
+	}
+	if v.UpNext != nil && v.Panel == nil && v.Scrub == nil {
 		lay.UpNext = drawUpNext(&b, v)
 	}
-	if v.Menu != nil {
-		b.scrim(0, 560, true)
-		drawMenu(&b, v.Menu)
-	} else if v.Message != "" {
-		b.pill(canvasW/2, 64, 8, 28, v.Message, false)
+	if v.Panel != nil {
+		drawPanel(&b, v.Panel)
+	}
+	if v.Message != "" {
+		x := float64(canvasW / 2)
+		if v.Panel != nil {
+			x = panelX / 2
+		}
+		b.pill(x, 64, 8, 28, v.Message, false)
 	}
 	if v.Loading && v.Scrub == nil {
 		b.pill(canvasW/2, canvasH/2, 5, 28, "Loading…", false)
@@ -128,9 +142,9 @@ func drawBar(b *assBuilder, v view, lay *layout) {
 
 	if v.Scrub == nil {
 		if v.Context != "" {
-			b.text(x0, 880, 1, 28, colorDim, 1, fontUI, 500, v.Context)
+			b.text(x0, barY-74, 1, 28, colorDim, 1, fontUI, 500, v.Context)
 		}
-		b.text(x0, 940, 1, 48, colorText, 1, fontUI, 700, truncate(v.Title, 60))
+		b.text(x0, barY-26, 1, 48, colorText, 1, fontUI, 700, truncate(v.Title, 60))
 	}
 
 	b.roundRect(x0, barY, x1-x0, 6, 3, colorText, 0.3)
@@ -138,19 +152,20 @@ func drawBar(b *assBuilder, v view, lay *layout) {
 
 	left := clock(v.Pos)
 	if v.Paused {
-		b.roundRect(x0, 1000, 7, 24, 2, colorText, 1)
-		b.roundRect(x0+13, 1000, 7, 24, 2, colorText, 1)
+		b.roundRect(x0, barY+32, 7, 24, 2, colorText, 1)
+		b.roundRect(x0+13, barY+32, 7, 24, 2, colorText, 1)
 		left = "     " + left
 	}
-	b.text(x0, 996, 7, 28, colorText, 1, fontMono, 0, left)
+	b.text(x0, barY+28, 7, 28, colorText, 1, fontMono, 0, left)
 	if v.Dur > 0 {
 		remaining := math.Max(0, v.Dur-v.Pos)
 		ends := v.Now.Add(time.Duration(remaining * float64(time.Second))).Format("3:04 PM")
-		b.text(x1, 996, 9, 28, colorDim, 1, fontMono, 0, "-"+clock(remaining)+"  ·  ends "+ends)
+		b.text(x1, barY+28, 9, 28, colorDim, 1, fontMono, 0, "-"+clock(remaining)+"  ·  ends "+ends)
 	}
 
 	if v.Scrub == nil {
-		if v.Paused {
+		// The playhead shows while the bar has focus, so it's clear what ◀▶ will do.
+		if v.Control < 0 {
 			b.circle(px, barY+3, 11, colorText, 1)
 		}
 		return
@@ -169,70 +184,148 @@ func drawBar(b *assBuilder, v view, lay *layout) {
 	}
 }
 
+func drawControls(b *assBuilder, v view) {
+	x := float64(safeX)
+	for i, label := range v.Controls {
+		w := textWidth(label, 26) + 26*1.8
+		b.button(x, rowY, w, buttonH, 26, label, i == v.Control)
+		x += w + 20
+	}
+}
+
 func drawUpNext(b *assBuilder, v view) *rect {
 	u := v.UpNext
 	x := float64(canvasW-safeX) - upNextCardWidth
-	y := 760.0
+	y := 1032 - upNextCardHeight
 	if v.ShowBar {
-		y = 640
+		y = barY - 120 - upNextCardHeight
 	}
-	b.roundRect(x, y, upNextCardWidth, upNextCardHeight, 22, colorGlass, 0.92)
-	var img *rect
+	b.roundRect(x, y, upNextCardWidth, upNextCardHeight, 24, colorGlass, 0.94)
+	img := &rect{x + 20, y + 20, upNextImgW, upNextImgH}
 	tx := x + 20
 	if u.Image {
-		img = &rect{x + 20, y + 20, upNextImgW, upNextImgH}
 		b.roundRect(img.X, img.Y, img.W, img.H, 12, "#000000", 0.6)
-		tx = x + 20 + upNextImgW + 24
+		tx += upNextImgW + 24
+	} else {
+		img = nil
 	}
-	b.text(tx, y+22, 7, 20, b.accent, 1, fontUI, 700, "UP NEXT")
-	b.text(tx, y+48, 7, 28, colorText, 1, fontUI, 700, truncate(u.Title, 22))
-	b.text(tx, y+84, 7, 22, colorDim, 1, fontUI, 500, truncate(u.Context, 28))
-	label := "Play now"
+	head := "UP NEXT"
 	if u.Seconds > 0 {
-		label = fmt.Sprintf("Playing in %d", u.Seconds)
+		head = fmt.Sprintf("UP NEXT IN %d", u.Seconds)
 	}
-	b.pillAt(tx, y+upNextCardHeight-20, 1, 24, label, true)
+	b.text(tx, y+22, 7, 20, b.accent, 1, fontUI, 700, head)
+	b.text(tx, y+50, 7, 28, colorText, 1, fontUI, 700, truncate(u.Title, 22))
+	b.text(tx, y+88, 7, 22, colorDim, 1, fontUI, 500, truncate(u.Context, 28))
+	// The countdown, as a bar that fills up.
+	cw := x + upNextCardWidth - 20 - tx
+	b.roundRect(tx, y+138, cw, 5, 2.5, colorText, 0.2)
+	b.roundRect(tx, y+138, cw*u.Progress, 5, 2.5, b.accent, 1)
+
+	by := y + 20 + upNextImgH + 20
+	bw := (upNextCardWidth - 40 - 16) / 2
+	b.button(x+20, by, bw, buttonH, 24, "Watch credits", u.Focus == upNextCredits)
+	b.button(x+20+bw+16, by, bw, buttonH, 24, "Play now", u.Focus == upNextPlay)
 	return img
 }
 
-func drawMenu(b *assBuilder, m *menuView) {
-	n := len(m.Columns)
-	total := float64(n) * menuColumnWidth
-	x := (canvasW - total) / 2
-	rows := 0
-	for _, c := range m.Columns {
-		rows = max(rows, min(len(c.Items), menuVisibleRows))
+// panelRows returns the top of each item, starting from item first.
+func panelRows(items []item, first int) []float64 {
+	ys := make([]float64, len(items))
+	y := panelTop
+	for i := first; i < len(items); i++ {
+		if items[i].gap && i > first {
+			y += panelGap
+		}
+		ys[i] = y
+		if items[i].kind == itemInfo {
+			y += panelInfoH
+		} else {
+			y += panelRowH
+		}
 	}
-	h := 96 + float64(rows)*menuRowHeight + 20
-	b.roundRect(x-20, 48, total+40, h, 28, colorGlass, 0.92)
-	for ci, c := range m.Columns {
-		cx := x + float64(ci)*menuColumnWidth
-		headColor := colorDim
-		if ci == m.Col {
-			headColor = colorText
+	return ys
+}
+
+func drawPanel(b *assBuilder, pv *panelView) {
+	b.roundRect(panelX, -40, canvasW-panelX+40, canvasH+80, 36, colorGlass, 0.96)
+	left, right := panelX+panelPad, float64(canvasW-safeX)
+	if pv.Path != "" {
+		b.text(left, 96, 1, 24, colorDim, 1, fontUI, 600, pv.Path+" ›")
+	}
+	b.text(left, 146, 1, 44, colorText, 1, fontUI, 700, pv.Title)
+
+	bottom := panelBottom
+	if pv.Hint != "" {
+		bottom -= 50
+	}
+	// Scroll just far enough to keep the focused item in view.
+	first := 0
+	for pv.Row >= 0 && first < pv.Row {
+		ys := panelRows(pv.Items, first)
+		if ys[pv.Row]+panelRowH <= bottom {
+			break
 		}
-		b.text(cx+24, 76, 7, 26, headColor, 1, fontUI, 700, c.Title)
-		first := 0
-		if c.Row >= menuVisibleRows {
-			first = c.Row - menuVisibleRows + 1
+		first++
+	}
+	ys := panelRows(pv.Items, first)
+	for i := first; i < len(pv.Items); i++ {
+		it := pv.Items[i]
+		y := ys[i]
+		h := panelRowH
+		if it.kind == itemInfo {
+			h = panelInfoH
 		}
-		for i := first; i < len(c.Items) && i < first+menuVisibleRows; i++ {
-			ry := 124 + float64(i-first)*menuRowHeight
-			focused := ci == m.Col && i == c.Row
-			fg := colorText
+		if y+h > bottom+8 {
+			break
+		}
+		if it.kind == itemInfo {
+			b.text(left, y+6, 7, 22, colorDim, 1, fontUI, 600, it.label)
+			b.text(left, y+36, 7, 28, colorText, 1, fontMono, 0, truncate(it.value, 38))
+			continue
+		}
+		focused := i == pv.Row
+		fg, sub := colorText, colorDim
+		if focused {
+			b.roundRect(left-20, y, right-left+40, panelRowH-8, 16, colorText, 1)
+			fg, sub = colorInk, colorInk
+		}
+		mid := y + (panelRowH-8)/2
+		if it.kind == itemChoice && it.on {
+			check := b.accent
 			if focused {
-				b.roundRect(cx+8, ry, menuColumnWidth-16, menuRowHeight-6, 14, colorText, 1)
-				fg = colorInk
+				check = colorInk
 			}
-			if i == c.Selected {
-				check := b.accent
-				if focused {
-					check = colorInk
-				}
-				b.text(cx+28, ry+(menuRowHeight-6)/2, 4, 28, check, 1, fontUI, 700, "✓")
-			}
-			b.text(cx+64, ry+(menuRowHeight-6)/2, 4, 28, fg, 1, fontUI, 500, truncate(c.Items[i], 30))
+			b.text(left, mid, 4, 28, check, 1, fontUI, 700, "✓")
 		}
+		weight := 500
+		if focused {
+			weight = 600
+		}
+		b.text(left+44, mid, 4, 28, fg, 1, fontUI, weight, truncate(it.label, 26))
+		switch it.kind {
+		case itemMenu:
+			b.text(right, mid, 6, 26, sub, 1, fontUI, 500, it.value+"  ›")
+		case itemStep:
+			b.text(right, mid, 6, 26, sub, 1, fontMono, 0, "‹ "+it.value+" ›")
+		case itemToggle:
+			track, knob := colorText, colorText
+			opacity := 0.25
+			if it.on {
+				track, opacity = b.accent, 1
+			}
+			if focused && !it.on {
+				track, knob = colorInk, colorText
+			}
+			b.roundRect(right-64, mid-17, 64, 34, 17, track, opacity)
+			kx := right - 47
+			if it.on {
+				kx = right - 17
+			}
+			b.circle(kx, mid, 13, knob, 1)
+		}
+	}
+	if pv.Hint != "" {
+		b.text(left, panelBottom, 1, 22, colorDim, 1, fontUI, 500, pv.Hint)
 	}
 }
 
@@ -343,12 +436,27 @@ func (b *assBuilder) pill(x, y float64, align, size int, label string, focused b
 func (b *assBuilder) pillAt(x, y float64, _ int, size int, label string, focused bool) {
 	w := textWidth(label, size) + float64(size)*1.6
 	h := float64(size) * 1.9
-	bg, fg, opacity := colorGlass, colorText, 0.9
 	if focused {
-		bg, fg, opacity = colorText, colorInk, 1
+		b.button(x, y-h, w, h, size, label, true)
+		return
 	}
-	b.roundRect(x, y-h, w, h, h/2, bg, opacity)
-	b.text(x+w/2, y-h/2, 5, size, fg, 1, fontUI, 600, label)
+	b.roundRect(x, y-h, w, h, h/2, colorGlass, 0.9)
+	b.text(x+w/2, y-h/2, 5, size, colorText, 1, fontUI, 600, label)
+}
+
+// button draws a rounded button. The focused one is white with an accent ring,
+// so it's obvious which one OK presses.
+func (b *assBuilder) button(x, y, w, h float64, size int, label string, focused bool) {
+	if focused {
+		const ring = 4
+		b.roundRect(x-ring-2, y-ring-2, w+2*ring+4, h+2*ring+4, (h+2*ring+4)/2, b.accent, 1)
+		b.roundRect(x-2, y-2, w+4, h+4, (h+4)/2, colorGlass, 1)
+		b.roundRect(x, y, w, h, h/2, colorText, 1)
+		b.text(x+w/2, y+h/2, 5, size, colorInk, 1, fontUI, 700, label)
+		return
+	}
+	b.roundRect(x, y, w, h, h/2, colorText, 0.16)
+	b.text(x+w/2, y+h/2, 5, size, colorText, 0.92, fontUI, 600, label)
 }
 
 // textWidth estimates rendered width; Inter averages about 0.56em per character.

@@ -17,8 +17,8 @@ type Player interface {
 	Seek(position float64)
 	State() player.State
 	Active() bool
-	// RefreshAudioFilter applies a changed volume levelling setting.
-	RefreshAudioFilter()
+	// ApplySettings applies changed device settings to what is playing.
+	ApplySettings()
 }
 
 func (s *Server) playerState(w http.ResponseWriter, r *http.Request) {

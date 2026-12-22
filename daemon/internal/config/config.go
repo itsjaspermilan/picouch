@@ -43,6 +43,8 @@ type State struct {
 	Accents map[string]string `json:"accents,omitempty"`
 	// VolumeLevelingOff turns off evening out loudness between and within videos.
 	VolumeLevelingOff bool `json:"volumeLevelingOff,omitempty"`
+	// SubtitleSize is the player's subtitle size; "" is normal.
+	SubtitleSize string `json:"subtitleSize,omitempty"`
 }
 
 // Store is a concurrency-safe, file-backed State. The file holds access tokens,
