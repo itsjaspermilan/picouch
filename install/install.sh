@@ -81,6 +81,9 @@ default_floating_border none
 focus_follows_mouse no
 seat * hide_cursor 1000
 output * bg #0b0d12 solid_color
+# The UI is drawn for 1080p, and TVs often prefer 4K at 30 Hz, which halves the frame rate
+# and quadruples the pixels the Pi has to draw. Sway falls back to the preferred mode if 1080p60 is missing.
+output * mode 1920x1080@60Hz
 for_window [app_id=".*"] fullscreen enable
 # YouTube lives on its own workspace; picouchd switches to it once it has loaded.
 for_window [app_id="^picouch-youtube$"] move container to workspace youtube
