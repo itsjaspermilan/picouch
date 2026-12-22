@@ -36,9 +36,9 @@ changes later, discovery updates it automatically.
 | `remote.<name>` | `remote.send_command` with the keys below. Activities: PiCouch, YouTube. Turn on/off powers the TV. |
 
 Keys for `remote.send_command`: `up`, `down`, `left`, `right`, `select` (or `ok`),
-`back`, `home`, `menu`, `playpause`, `next`, `previous`, `stop`, `power` (or `profiles`),
+`back`, `home`, `menu`, `playpause`, `next`, `previous`, `stop`, `power`, `profiles`,
 `volumeup`, `volumedown`, `mute`. Keys go to whatever is on screen: the PiCouch UI,
-the player or YouTube. `power` logs off: it stops playback and goes back to
+the player or YouTube. `power` and `profiles` log off: they stop playback and go back to
 "Who's watching?" (the TV stays on). The volume keys go to the soundbar, or to the
 TV when there is no soundbar.
 

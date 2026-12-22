@@ -18,6 +18,7 @@ KEYS = (
     "previous",
     "stop",
     "power",
+    "profiles",
     "volumeup",
     "volumedown",
     "mute",
@@ -30,7 +31,6 @@ KEY_ALIASES = {
     "prev": "previous",
     "volume_up": "volumeup",
     "volume_down": "volumedown",
-    "profiles": "power",
 }
 
 # What can be put on screen (POST /api/app) and how it's shown in Home Assistant.

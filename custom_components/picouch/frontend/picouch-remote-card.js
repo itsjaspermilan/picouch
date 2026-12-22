@@ -241,7 +241,7 @@ class PiCouchRemoteCard extends HTMLElement {
       timer = setTimeout(() => {
         cancel()
         held = true
-        this._send('power')
+        this._send('profiles')
       }, HOLD)
     })
     b.addEventListener('pointerup', cancel)
@@ -306,7 +306,7 @@ class PiCouchRemoteCard extends HTMLElement {
       this._flash.className = `flash ${key} go`
     }
     // The Home Assistant app turns this into a vibration.
-    window.dispatchEvent(new CustomEvent('haptic', { detail: key === 'power' ? 'heavy' : key === 'select' ? 'medium' : 'light' }))
+    window.dispatchEvent(new CustomEvent('haptic', { detail: key === 'profiles' ? 'heavy' : key === 'select' ? 'medium' : 'light' }))
   }
 
   _send(key) {

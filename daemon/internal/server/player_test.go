@@ -64,6 +64,11 @@ func TestRemoteDrivesThePlayerWhileItIsActive(t *testing.T) {
 	if ev := <-shell; ev.Key != "power" || len(fp.cmds) != 1 || fp.cmds[0] != "stop" {
 		t.Errorf("power: shell got %+v, player cmds %v", ev, fp.cmds)
 	}
+	// So does "profiles" (holding Home on the Home Assistant remote).
+	api.call("POST", "/api/input", `{"key":"profiles"}`, nil)
+	if ev := <-shell; ev.Key != "power" {
+		t.Errorf("profiles: shell got %+v", ev)
+	}
 
 	if code := api.call("POST", "/api/player/play", `{"id":"../../etc"}`, nil); code != 400 {
 		t.Errorf("bad id: %d", code)

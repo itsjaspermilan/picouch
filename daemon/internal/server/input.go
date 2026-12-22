@@ -16,7 +16,7 @@ import (
 var validKeys = map[string]bool{
 	"up": true, "down": true, "left": true, "right": true, "select": true,
 	"back": true, "home": true, "menu": true, "playpause": true,
-	"next": true, "previous": true, "stop": true, "power": true,
+	"next": true, "previous": true, "stop": true, "power": true, "profiles": true,
 	"volumeup": true, "volumedown": true, "mute": true,
 }
 
@@ -36,7 +36,8 @@ func (s *Server) Key(key string) bool {
 	if !validKeys[key] {
 		return false
 	}
-	if key == "power" {
+	// Neither touches the TV; turning it off is POST /api/tv/power.
+	if key == "power" || key == "profiles" {
 		s.LogOff()
 		return true
 	}
