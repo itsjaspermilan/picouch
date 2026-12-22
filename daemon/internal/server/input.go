@@ -22,26 +22,34 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key string `json:"key"`
 	}
-	if err := readJSON(r, &req); err != nil || !validKeys[req.Key] {
+	if err := readJSON(r, &req); err != nil || !s.Key(req.Key) {
 		writeError(w, http.StatusBadRequest, "unknown key")
 		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Key routes a remote key to whatever is on screen. It reports false for unknown keys.
+func (s *Server) Key(key string) bool {
+	if !validKeys[key] {
+		return false
 	}
 	// While a video is up, the remote drives the player rather than the shell.
 	switch {
 	case s.Player != nil && s.Player.Active():
-		s.Player.Key(req.Key)
+		s.Player.Key(key)
 	case s.YouTube != nil && s.YouTube.Visible():
 		// Home always comes back to PiCouch; everything else belongs to YouTube.
-		if req.Key == "home" {
+		if key == "home" {
 			s.YouTube.Hide()
-			s.Hub.Publish(events.Event{Type: "input", Key: req.Key})
+			s.Hub.Publish(events.Event{Type: "input", Key: key})
 		} else {
-			s.YouTube.Key(req.Key)
+			s.YouTube.Key(key)
 		}
 	default:
-		s.Hub.Publish(events.Event{Type: "input", Key: req.Key})
+		s.Hub.Publish(events.Event{Type: "input", Key: key})
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 // eventsSocket streams hub events to the shell UI over a WebSocket.

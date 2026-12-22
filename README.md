@@ -7,7 +7,7 @@ screen, one remote and one set of profiles across your
 [Jellyfin](https://jellyfin.org) library, [Seerr](https://github.com/seerr-team/seerr)
 requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 
-> **Status:** early development (milestone 6: playback, Seerr discovery and YouTube work). Not ready for daily use yet.
+> **Status:** early development (milestone 7: playback, Seerr discovery, YouTube and HDMI-CEC work). Not ready for daily use yet.
 
 ## Goals
 

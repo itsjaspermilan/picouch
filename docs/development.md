@@ -110,3 +110,34 @@ that `picouchd` starts and controls over `--remote-debugging-pipe` (no open port
   without the UI. Use `picouchd --browser` to pick another Chromium binary.
 - Paid movies and other DRM content need Widevine, which Debian's Chromium doesn't
   ship. Raspberry Pi OS has it (`libwidevinecdm0`).
+
+## HDMI-CEC
+
+`picouchd` talks to the TV through the kernel's CEC API (`/dev/cecN`; the `picouch`
+user is in the `video` group). It claims a Playback Device address named "PiCouch"
+and is the adapter's only follower, so don't run `cec-client`/libCEC alongside it.
+
+- TV remote buttons arrive as `<User Control Pressed>` and go through the same key
+  router as every other remote. Held arrows repeat even on TVs that don't repeat presses.
+- Starting playback or opening YouTube sends `<Image View On>` and `<Active Source>`
+  (One Touch Play), so playing from a phone or Home Assistant turns the TV on.
+- When the TV goes to standby, playback and YouTube pause.
+- `GET /api/cec` shows the adapter, physical address, TV power (`on`, `standby` or
+  `unknown`) and whether the TV is showing PiCouch. `POST /api/tv/power {"on": true}`
+  turns the TV on (and over to PiCouch); `false` turns it off.
+- The adapter is picked automatically (the one with a TV connected). Override it with
+  `PICOUCHD_ARGS=--cec=/dev/cec1` in `/etc/picouch/picouchd.env`, or `--cec=off`.
+
+### A fake TV in the VM
+
+The VM has no HDMI, but the kernel's `vivid` test driver provides a virtual CEC bus.
+`make fake-tv` loads it, runs `cec-follower` as a TV on `/dev/cec0` and points
+`picouchd` at `/dev/cec1`. Then, in the VM:
+
+```sh
+cec-ctl -d0 -t4 --user-control-pressed ui-cmd=down --user-control-released   # remote button
+cec-ctl -d0 -t15 --standby                                                    # TV turns off
+sudo cec-ctl -d0 -M                                                           # watch the bus
+```
+
+The fake TV doesn't survive a reboot; run `make fake-tv` again.

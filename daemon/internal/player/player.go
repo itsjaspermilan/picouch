@@ -214,6 +214,16 @@ func (p *Player) Stop() { p.post(p.stop) }
 // Key handles a remote key while the player is active.
 func (p *Player) Key(key string) { p.post(func() { p.key(key) }) }
 
+// Pause pauses playback, if anything is playing (e.g. because the TV turned off).
+func (p *Player) Pause() {
+	p.post(func() {
+		if s := p.s; s != nil && s.loaded && !s.paused {
+			p.togglePause()
+			p.redraw()
+		}
+	})
+}
+
 func (p *Player) setState(st State) {
 	p.smu.Lock()
 	changed := p.state.State != st.State || p.state.ItemID != st.ItemID || p.state.Error != st.Error

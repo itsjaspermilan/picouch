@@ -28,6 +28,8 @@ type Options struct {
 	Player Player
 	// YouTube runs the YouTube app; nil disables it.
 	YouTube YouTube
+	// CEC controls the TV over HDMI; nil disables it.
+	CEC CEC
 }
 
 type Server struct {
@@ -107,15 +109,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/youtube/open", s.youtubeOpen)
 	mux.HandleFunc("POST /api/youtube/hide", s.youtubeHide)
 	mux.HandleFunc("DELETE /api/youtube/account", s.youtubeSignOut)
+	mux.HandleFunc("GET /api/cec", s.cecState)
+	mux.HandleFunc("POST /api/tv/power", s.tvPower)
 
 	mux.Handle("GET /", http.FileServerFS(s.UI))
 	return s.guardRemote(mux)
 }
 
 var remoteAllowed = map[string]bool{
-	"GET /api/status": true,
-	"POST /api/input": true,
-	"GET /api/player": true,
+	"GET /api/status":    true,
+	"POST /api/input":    true,
+	"GET /api/player":    true,
+	"GET /api/cec":       true,
+	"POST /api/tv/power": true,
 }
 
 func (s *Server) guardRemote(next http.Handler) http.Handler {

@@ -1,0 +1,450 @@
+// Package cec talks HDMI-CEC through the Linux CEC API: the TV remote drives
+// PiCouch, playing something turns the TV on and switches to PiCouch, and
+// turning the TV off pauses playback.
+package cec
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/itsjaspermilan/picouch/daemon/internal/events"
+)
+
+// CEC opcodes used here (HDMI-CEC 1.4).
+const (
+	opFeatureAbort       = 0x00
+	opImageViewOn        = 0x04
+	opTextViewOn         = 0x0d
+	opStandby            = 0x36
+	opUserControlPressed = 0x44
+	opUserControlRelease = 0x45
+	opActiveSource       = 0x82
+	opRoutingChange      = 0x80
+	opRoutingInformation = 0x81
+	opRequestActive      = 0x85
+	opSetStreamPath      = 0x86
+	opMenuRequest        = 0x8d
+	opMenuStatus         = 0x8e
+	opGivePowerStatus    = 0x8f
+	opReportPowerStatus  = 0x90
+	opInactiveSource     = 0x9d
+
+	addrTV        = 0x0
+	addrBroadcast = 0xf
+
+	abortUnrecognized = 0x00
+)
+
+// Messages that are answers or announcements; never Feature Abort them.
+var noAbort = map[byte]bool{
+	opFeatureAbort: true, opImageViewOn: true, opTextViewOn: true, opStandby: true,
+	opUserControlRelease: true, opActiveSource: true, opRoutingChange: true,
+	opRoutingInformation: true, opInactiveSource: true, opReportPowerStatus: true,
+	opMenuStatus: true,
+	0x84:         true, 0x87: true, 0x47: true, 0x9e: true, 0x1b: true, 0x7a: true,
+	0x7e: true, 0x72: true, 0xa6: true, 0xa5: true,
+}
+
+// Remote buttons (UI command codes) and the PiCouch keys they become.
+var uiCommands = map[byte]string{
+	0x00: "select", 0x01: "up", 0x02: "down", 0x03: "left", 0x04: "right",
+	0x09: "home",      // Root Menu
+	0x0a: "menu",      // Setup Menu
+	0x0b: "menu",      // Contents Menu
+	0x0d: "back",      // Exit
+	0x10: "home",      // Media Top Menu
+	0x11: "menu",      // Media Context-sensitive Menu
+	0x35: "menu",      // Display Information
+	0x44: "playpause", // Play
+	0x45: "stop",
+	0x46: "playpause", // Pause
+	0x48: "left",      // Rewind
+	0x49: "right",     // Fast Forward
+	0x4b: "next",      // Forward
+	0x4c: "previous",  // Backward
+	0x61: "playpause", // Pause-Play Function
+	0x91: "back",      // Return (Samsung and others)
+}
+
+// Held arrows repeat on TVs that send one press and a release, rather than repeating presses.
+var repeats = map[string]bool{"up": true, "down": true, "left": true, "right": true}
+
+const (
+	repeatDelay = 600 * time.Millisecond
+	repeatEvery = 180 * time.Millisecond
+	repeatMax   = 8 * time.Second
+
+	pollEvery  = time.Minute
+	retryEvery = 30 * time.Second
+)
+
+// bus is a CEC adapter; tests replace it.
+type bus interface {
+	Adapter() string
+	PhysAddr() uint16
+	LogAddr() uint8
+	Transmit(m []byte) error
+	Receive(timeoutMS uint32) ([]byte, error)
+	Close() error
+}
+
+type Options struct {
+	// Device is a /dev/cecN path, "" to pick one automatically, or "off".
+	Device string
+	// Name is shown in the TV's input list (up to 14 characters).
+	Name string
+	Hub  *events.Hub
+	// Key receives remote buttons as PiCouch keys.
+	Key func(key string)
+	// TVOff is called when the TV goes to standby.
+	TVOff func()
+	Log   *slog.Logger
+
+	open func(device, name string) (bus, error)
+}
+
+// State is published as the "cec" event and served by the API.
+type State struct {
+	Available bool   `json:"available"`
+	Adapter   string `json:"adapter,omitempty"`
+	PhysAddr  string `json:"physicalAddress,omitempty"`
+	// TV is "on", "standby" or "unknown".
+	TV string `json:"tv"`
+	// Active is true while the TV shows PiCouch's input.
+	Active bool `json:"active"`
+}
+
+type Controller struct {
+	opts Options
+
+	mu     sync.Mutex
+	b      bus
+	pa     uint16
+	tv     string
+	active bool
+
+	// Auto-repeat for a held arrow.
+	held     string
+	heldAt   time.Time
+	repeater *time.Timer
+}
+
+var ErrUnavailable = errors.New("cec: no HDMI-CEC adapter")
+
+func New(opts Options) *Controller {
+	if opts.Log == nil {
+		opts.Log = slog.Default()
+	}
+	if opts.Name == "" {
+		opts.Name = "PiCouch"
+	}
+	if opts.open == nil {
+		opts.open = func(device, name string) (bus, error) {
+			if device == "" {
+				var err error
+				if device, err = findDevice(); err != nil {
+					return nil, err
+				}
+			}
+			return openDevice(device, name)
+		}
+	}
+	if opts.Key == nil {
+		opts.Key = func(string) {}
+	}
+	if opts.TVOff == nil {
+		opts.TVOff = func() {}
+	}
+	return &Controller{opts: opts, pa: 0xffff, tv: "unknown"}
+}
+
+// Run talks to the adapter until ctx is done, reopening it after errors.
+func (c *Controller) Run(ctx context.Context) {
+	if c.opts.Device == "off" {
+		return
+	}
+	logged := false
+	for ctx.Err() == nil {
+		b, err := c.opts.open(c.opts.Device, c.opts.Name)
+		if err != nil {
+			if !logged {
+				c.opts.Log.Info("HDMI-CEC not available", "err", err)
+				logged = true
+			}
+			sleep(ctx, retryEvery)
+			continue
+		}
+		logged = false
+		c.opts.Log.Info("HDMI-CEC ready", "adapter", b.Adapter(), "physicalAddress", formatPhysAddr(b.PhysAddr()))
+		c.serve(ctx, b)
+		c.mu.Lock()
+		c.b = nil
+		c.active = false
+		c.tv = "unknown"
+		c.stopRepeatLocked()
+		c.publishLocked()
+		c.mu.Unlock()
+		b.Close()
+		sleep(ctx, time.Second)
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+func (c *Controller) serve(ctx context.Context, b bus) {
+	c.mu.Lock()
+	c.b = b
+	c.pa = b.PhysAddr()
+	c.publishLocked()
+	c.mu.Unlock()
+	c.queryTV()
+	nextPoll := time.Now().Add(pollEvery)
+	for ctx.Err() == nil {
+		m, err := b.Receive(1000)
+		switch {
+		case errors.Is(err, errTimeout):
+		case err != nil:
+			c.opts.Log.Warn("HDMI-CEC receive failed", "err", err)
+			return
+		default:
+			c.handle(m)
+		}
+		c.mu.Lock()
+		if pa := b.PhysAddr(); pa != c.pa {
+			// Plugged into another input or the TV came back: the address changed.
+			c.pa = pa
+			c.active = false
+			c.publishLocked()
+		}
+		c.mu.Unlock()
+		if time.Now().After(nextPoll) {
+			nextPoll = time.Now().Add(pollEvery)
+			c.queryTV()
+		}
+	}
+}
+
+func (c *Controller) queryTV() {
+	if err := c.send(addrTV, opGivePowerStatus); err != nil {
+		// TVs in deep standby often don't answer at all.
+		c.mu.Lock()
+		if c.tv != "unknown" {
+			c.tv = "unknown"
+			c.publishLocked()
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *Controller) handle(m []byte) {
+	if len(m) < 2 {
+		return
+	}
+	from, to, op, args := m[0]>>4, m[0]&0xf, m[1], m[2:]
+	switch op {
+	case opUserControlPressed:
+		if len(args) > 0 {
+			// The TV only sends its remote's buttons to the input it is showing.
+			yes := true
+			c.setTV("on", &yes)
+			c.press(args[0])
+		}
+	case opUserControlRelease:
+		c.mu.Lock()
+		c.stopRepeatLocked()
+		c.mu.Unlock()
+	case opGivePowerStatus:
+		_ = c.send(from, opReportPowerStatus, 0x00)
+	case opMenuRequest:
+		// Some TVs only forward remote buttons once the device says its menu is active.
+		_ = c.send(from, opMenuStatus, 0x00)
+	case opRequestActive:
+		c.mu.Lock()
+		active := c.active
+		c.mu.Unlock()
+		if active {
+			c.announce()
+		}
+	case opSetStreamPath:
+		if len(args) >= 2 {
+			ours := c.isOurs(args)
+			c.setTV("on", &ours)
+			if ours {
+				c.announce()
+			}
+		}
+	case opActiveSource, opRoutingInformation:
+		if len(args) >= 2 {
+			ours := c.isOurs(args)
+			c.setTV("on", &ours)
+		}
+	case opRoutingChange:
+		if len(args) >= 4 {
+			ours := c.isOurs(args[2:])
+			c.setTV("on", &ours)
+		}
+	case opStandby:
+		no := false
+		c.setTV("standby", &no)
+		c.opts.TVOff()
+	case opReportPowerStatus:
+		if from == addrTV && len(args) > 0 {
+			switch args[0] {
+			case 0x00, 0x02:
+				c.setTV("on", nil)
+			case 0x01, 0x03:
+				no := false
+				c.setTV("standby", &no)
+			}
+		}
+	default:
+		if to != addrBroadcast && !noAbort[op] {
+			_ = c.send(from, opFeatureAbort, op, abortUnrecognized)
+		}
+	}
+}
+
+func (c *Controller) isOurs(pa []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pa != 0xffff && uint16(pa[0])<<8|uint16(pa[1]) == c.pa
+}
+
+func (c *Controller) setTV(tv string, active *bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	changed := c.tv != tv
+	c.tv = tv
+	if active != nil && *active != c.active {
+		c.active = *active
+		changed = true
+	}
+	if changed {
+		c.publishLocked()
+	}
+}
+
+func (c *Controller) press(code byte) {
+	key, ok := uiCommands[code]
+	c.mu.Lock()
+	c.stopRepeatLocked()
+	if ok && repeats[key] {
+		c.held = key
+		c.heldAt = time.Now()
+		c.repeater = time.AfterFunc(repeatDelay, c.repeat)
+	}
+	c.mu.Unlock()
+	if ok {
+		c.opts.Key(key)
+	}
+}
+
+func (c *Controller) repeat() {
+	c.mu.Lock()
+	key := c.held
+	if key == "" || time.Since(c.heldAt) > repeatMax {
+		c.stopRepeatLocked()
+		c.mu.Unlock()
+		return
+	}
+	c.repeater = time.AfterFunc(repeatEvery, c.repeat)
+	c.mu.Unlock()
+	c.opts.Key(key)
+}
+
+func (c *Controller) stopRepeatLocked() {
+	c.held = ""
+	if c.repeater != nil {
+		c.repeater.Stop()
+		c.repeater = nil
+	}
+}
+
+// announce tells everyone PiCouch is the active source.
+func (c *Controller) announce() {
+	c.mu.Lock()
+	pa := c.pa
+	c.mu.Unlock()
+	_ = c.send(addrBroadcast, opActiveSource, byte(pa>>8), byte(pa))
+}
+
+func (c *Controller) send(to byte, op byte, args ...byte) error {
+	c.mu.Lock()
+	b := c.b
+	c.mu.Unlock()
+	if b == nil {
+		return ErrUnavailable
+	}
+	return b.Transmit(append([]byte{to, op}, args...))
+}
+
+// PowerOn turns the TV on and switches it to PiCouch (One Touch Play).
+func (c *Controller) PowerOn() error {
+	if err := c.send(addrTV, opImageViewOn); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	pa := c.pa
+	c.mu.Unlock()
+	if err := c.send(addrBroadcast, opActiveSource, byte(pa>>8), byte(pa)); err != nil {
+		return err
+	}
+	yes := true
+	c.setTV("on", &yes)
+	return nil
+}
+
+// Standby turns the TV off.
+func (c *Controller) Standby() error {
+	if err := c.send(addrTV, opStandby); err != nil {
+		return err
+	}
+	no := false
+	c.setTV("standby", &no)
+	return nil
+}
+
+// Wake makes sure the TV is on and showing PiCouch, e.g. when playback starts from a phone.
+func (c *Controller) Wake() {
+	c.mu.Lock()
+	needed := c.b != nil && (!c.active || c.tv != "on")
+	c.mu.Unlock()
+	if needed {
+		if err := c.PowerOn(); err != nil {
+			c.opts.Log.Warn("cannot turn the TV on", "err", err)
+		}
+	}
+}
+
+func (c *Controller) State() State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stateLocked()
+}
+
+func (c *Controller) stateLocked() State {
+	st := State{Available: c.b != nil, TV: c.tv, Active: c.active}
+	if c.b != nil {
+		st.Adapter = c.b.Adapter()
+		if c.pa != 0xffff {
+			st.PhysAddr = formatPhysAddr(c.pa)
+		}
+	}
+	return st
+}
+
+func (c *Controller) publishLocked() {
+	if c.opts.Hub != nil {
+		c.opts.Hub.Publish(events.Event{Type: "cec", Data: c.stateLocked()})
+	}
+}

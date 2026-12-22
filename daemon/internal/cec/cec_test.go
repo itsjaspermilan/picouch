@@ -1,0 +1,193 @@
+package cec
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeBus struct {
+	in chan []byte
+
+	mu   sync.Mutex
+	sent [][]byte
+}
+
+func (b *fakeBus) Adapter() string  { return "fake" }
+func (b *fakeBus) PhysAddr() uint16 { return 0x1100 }
+func (b *fakeBus) LogAddr() uint8   { return 4 }
+func (b *fakeBus) Close() error     { return nil }
+
+func (b *fakeBus) Transmit(m []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent = append(b.sent, append([]byte{4<<4 | m[0]&0xf}, m[1:]...))
+	return nil
+}
+
+func (b *fakeBus) Receive(timeoutMS uint32) ([]byte, error) {
+	select {
+	case m := <-b.in:
+		return m, nil
+	case <-time.After(time.Duration(timeoutMS) * time.Millisecond):
+		return nil, errTimeout
+	}
+}
+
+func (b *fakeBus) sentHex() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for _, m := range b.sent {
+		out = append(out, fmt.Sprintf("%x", m))
+	}
+	return out
+}
+
+type rig struct {
+	c    *Controller
+	bus  *fakeBus
+	mu   sync.Mutex
+	keys []string
+	offs int
+}
+
+func newRig(t *testing.T) *rig {
+	r := &rig{bus: &fakeBus{in: make(chan []byte)}}
+	r.c = New(Options{
+		Key: func(k string) {
+			r.mu.Lock()
+			r.keys = append(r.keys, k)
+			r.mu.Unlock()
+		},
+		TVOff: func() {
+			r.mu.Lock()
+			r.offs++
+			r.mu.Unlock()
+		},
+		open: func(string, string) (bus, error) { return r.bus, nil },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		r.c.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	r.eventually(t, "startup power query", func() bool { return slices.Contains(r.bus.sentHex(), "408f") })
+	return r
+}
+
+// recv delivers a message from the bus and waits until it has been handled.
+func (r *rig) recv(m ...byte) {
+	r.bus.in <- m
+	r.bus.in <- []byte{0x0f} // a poll; Receive returning it means m was handled
+}
+
+func (r *rig) eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s (sent %v)", what, r.bus.sentHex())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (r *rig) gotKeys() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.keys)
+}
+
+func TestRemoteButtonsBecomeKeys(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x04, 0x44, 0x01) // up
+	r.recv(0x04, 0x45)
+	r.recv(0x04, 0x44, 0x00) // select
+	r.recv(0x04, 0x45)
+	r.recv(0x04, 0x44, 0x91) // Samsung "return"
+	r.recv(0x04, 0x45)
+	r.recv(0x04, 0x44, 0x7f) // unknown button
+	r.recv(0x04, 0x45)
+	if got := r.gotKeys(); !slices.Equal(got, []string{"up", "select", "back"}) {
+		t.Errorf("keys = %v", got)
+	}
+}
+
+func TestHeldArrowRepeatsUntilReleased(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x04, 0x44, 0x02)
+	r.eventually(t, "repeats", func() bool { return len(r.gotKeys()) >= 3 })
+	r.recv(0x04, 0x45)
+	n := len(r.gotKeys())
+	time.Sleep(2 * repeatEvery)
+	if got := r.gotKeys(); len(got) != n || got[0] != "down" {
+		t.Errorf("kept repeating after release: %v", got)
+	}
+}
+
+func TestAnswersTheTV(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x04, opGivePowerStatus)
+	r.recv(0x04, opMenuRequest, 0x02)
+	r.recv(0x04, 0x1a, 0x01) // Give Deck Status: not supported
+	r.recv(0x0f, 0x1a, 0x01) // broadcasts are never aborted
+	sent := r.bus.sentHex()[1:]
+	want := []string{"409000", "408e00", "40001a00"}
+	if !slices.Equal(sent, want) {
+		t.Errorf("sent %v, want %v", sent, want)
+	}
+}
+
+func TestFollowsTheTVsInputAndPower(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x0f, opSetStreamPath, 0x11, 0x00) // TV switched to us
+	if st := r.c.State(); !st.Active || st.TV != "on" || st.PhysAddr != "1.1.0.0" {
+		t.Errorf("after set stream path: %+v", st)
+	}
+	if !slices.Contains(r.bus.sentHex(), "4f821100") {
+		t.Errorf("did not announce active source: %v", r.bus.sentHex())
+	}
+	r.recv(0x0f, opRoutingChange, 0x11, 0x00, 0x20, 0x00) // switched to another input
+	if r.c.State().Active {
+		t.Error("still active after routing change")
+	}
+	r.recv(0x0f, opStandby)
+	if st := r.c.State(); st.TV != "standby" || st.Active {
+		t.Errorf("after standby: %+v", st)
+	}
+	r.mu.Lock()
+	offs := r.offs
+	r.mu.Unlock()
+	if offs != 1 {
+		t.Errorf("TVOff called %d times", offs)
+	}
+}
+
+func TestWakeTurnsTheTVOnOnce(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x04, opReportPowerStatus, 0x01) // TV in standby
+	r.c.Wake()
+	r.c.Wake()
+	var on [][]byte
+	for _, h := range r.bus.sentHex() {
+		if h == "4004" || h == "4f821100" {
+			on = append(on, []byte(h))
+		}
+	}
+	if len(on) != 2 || !bytes.Equal(on[0], []byte("4004")) {
+		t.Errorf("sent %v", r.bus.sentHex())
+	}
+	if st := r.c.State(); st.TV != "on" || !st.Active {
+		t.Errorf("state %+v", st)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/itsjaspermilan/picouch/daemon/internal/cec"
 	"github.com/itsjaspermilan/picouch/daemon/internal/config"
 	"github.com/itsjaspermilan/picouch/daemon/internal/events"
 	"github.com/itsjaspermilan/picouch/daemon/internal/player"
@@ -30,6 +31,7 @@ func main() {
 	statePath := flag.String("state", defaultStatePath(), "path of the state file (holds access tokens)")
 	mpvPath := flag.String("mpv", "mpv", "path of the mpv binary used for playback")
 	browserPath := flag.String("browser", "chromium", "path of the Chromium binary used for YouTube")
+	cecDevice := flag.String("cec", "", `HDMI-CEC adapter: a /dev/cecN path, "" to pick one, or "off"`)
 	allowRemote := flag.Bool("allow-remote", false, "expose the full API to the network (development only)")
 	flag.Parse()
 
@@ -66,6 +68,18 @@ func main() {
 		Log:     slog.Default(),
 	})
 	api.YouTube = yt
+	tv := cec.New(cec.Options{
+		Device: *cecDevice,
+		Hub:    hub,
+		Key:    func(key string) { api.Key(key) },
+		// Nobody is watching any more: pause rather than play to an empty room.
+		TVOff: func() {
+			pl.Pause()
+			yt.Hide()
+		},
+		Log: slog.Default(),
+	})
+	api.CEC = tv
 	// If the daemon restarted while YouTube was up, its window is gone: bring the shell back.
 	_ = youtube.Sway{}.ShowWorkspace(youtube.ShellWorkspace)
 	srv := &http.Server{
@@ -82,6 +96,8 @@ func main() {
 		close(playerDone)
 	}()
 	go api.WatchRequests(ctx, time.Minute)
+	go tv.Run(ctx)
+	go wakeTVOnPlay(ctx, hub, tv)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -98,6 +114,33 @@ func main() {
 	select {
 	case <-playerDone:
 	case <-time.After(5 * time.Second):
+	}
+}
+
+// wakeTVOnPlay turns the TV on and over to PiCouch when something starts playing,
+// so playing from a phone or Home Assistant just works (One Touch Play).
+func wakeTVOnPlay(ctx context.Context, hub *events.Hub, tv *cec.Controller) {
+	ch, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			switch st := ev.Data.(type) {
+			case player.State:
+				if st.State == "loading" {
+					go tv.Wake()
+				}
+			case youtube.State:
+				if st.Visible {
+					go tv.Wake()
+				}
+			}
+		}
 	}
 }
 
