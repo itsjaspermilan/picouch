@@ -9,6 +9,12 @@ class PlayerStore {
 
   start() {
     onEvent('player', (s: PlayerState) => this.set(s))
+    // Jellyfin has saved the resume point: refresh again, as the refresh on
+    // going idle may have beaten it (Home straight from the player).
+    onEvent('progress', () => {
+      markStale()
+      this.ended++
+    })
     // Catch up after (re)connecting, in case events were missed.
     onEvent('open', () => playback.state().then((s) => this.set(s)).catch(() => {}))
   }

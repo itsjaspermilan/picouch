@@ -588,6 +588,14 @@ func (p *Player) endSession(s *session, failed bool) {
 		r := p.reportBody(s)
 		r.Failed = failed
 		p.report(func(ctx context.Context) error { return s.jf.ReportStopped(ctx, r) })
+		// Jellyfin has the resume point only now; screens that refreshed when
+		// playback went idle (Home, say) fetch it again.
+		p.report(func(context.Context) error {
+			if p.opts.Hub != nil {
+				p.opts.Hub.Publish(events.Event{Type: "progress"})
+			}
+			return nil
+		})
 	}
 	if s.method == "Transcode" {
 		id := s.playSession

@@ -486,3 +486,27 @@ func TestPlayAgainWaitsForTheStopReport(t *testing.T) {
 		t.Errorf("resume point fetched before the stop report landed; reports so far: %v", seen)
 	}
 }
+
+func TestTellsTheShellOnceTheResumePointIsSaved(t *testing.T) {
+	h := newHarness(t)
+	h.jf.mu.Lock()
+	h.jf.stopDelay = 300 * time.Millisecond
+	h.jf.mu.Unlock()
+	h.startPlaying()
+	h.p.Key("home")
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-h.hub:
+			if ev.Type != "progress" {
+				continue
+			}
+			if r, _ := h.jf.last(); r != "stopped" {
+				t.Fatalf("progress event before Jellyfin had the stop report (last report %q)", r)
+			}
+			return
+		case <-deadline:
+			t.Fatal("no progress event after stopping")
+		}
+	}
+}
