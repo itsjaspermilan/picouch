@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <img src="assets/logo.svg" alt="PiCouch" height="96" />
+  </picture>
+</p>
+
 # PiCouch
 
 **An open-source living-room TV experience for the Raspberry Pi 5.**

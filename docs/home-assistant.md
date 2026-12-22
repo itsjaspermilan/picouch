@@ -36,7 +36,7 @@ changes later, discovery updates it automatically.
 | `remote.<name>` | `remote.send_command` with the keys below. Activities: PiCouch, YouTube. Turn on/off powers the TV. |
 
 Keys for `remote.send_command`: `up`, `down`, `left`, `right`, `select` (or `ok`),
-`back`, `home`, `menu`, `playpause`, `next`, `previous`, `stop`, `power`,
+`back`, `home`, `menu`, `playpause`, `next`, `previous`, `stop`, `power` (or `profiles`),
 `volumeup`, `volumedown`, `mute`. Keys go to whatever is on screen: the PiCouch UI,
 the player or YouTube. `power` logs off: it stops playback and goes back to
 "Who's watching?" (the TV stays on). The volume keys go to the soundbar, or to the
@@ -107,7 +107,7 @@ automatically. It works like the Apple TV remote:
 - a big touchpad: swipe to move (a long swipe moves several times), tap to select
 - on a computer, a d-pad with OK in the middle instead; once you click the card,
   the arrow keys, Enter, Backspace/Esc (Back) and Space (Play/Pause) work too
-- Back, Home and Play/Pause buttons, volume down / mute / up (with the soundbar's
+- Back, Home and Play/Pause buttons (hold Home to go back to "Who's watching?"), volume down / mute / up (with the soundbar's
   level), and TV power in the corner
 - what's playing along the top
 

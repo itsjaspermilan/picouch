@@ -1,6 +1,6 @@
 // PiCouch remote card: a touchpad like the Apple TV remote. Swipe to move
 // (one step per swipe distance, so a long swipe moves several times), tap to
-// select, and Back / Home / Play-Pause below. With a mouse (a computer) it
+// select, and Back / Home / Play-Pause below; hold Home for "Who's watching?". With a mouse (a computer) it
 // shows a d-pad instead, and the arrow keys work once the card is clicked.
 // Set `mode: touchpad` or `mode: buttons` to choose. In a panel view (or with
 // `fill: true`) it fills the screen and doesn't scroll. Loaded by the PiCouch integration.
@@ -8,6 +8,16 @@
 const STEP = 56 // px of travel per arrow press
 const TAP_SLOP = 12 // px a tap may wander
 const TAP_TIME = 350 // ms a tap may last
+const HOLD = 600 // ms holding Home takes to log off
+// PiCouch's couch, the same shapes as the logo; cut lines come from the mask.
+const COUCH = `<svg class="couch" viewBox="84 136 344 240" aria-hidden="true">
+  <mask id="couch"><g fill="#fff" stroke="#000" stroke-width="24" paint-order="stroke">
+    <rect x="146" y="144" width="220" height="124" rx="38"/><rect x="140" y="252" width="232" height="84" rx="22"/>
+    <rect x="92" y="210" width="84" height="132" rx="36"/><rect x="336" y="210" width="84" height="132" rx="36"/>
+    <rect x="120" y="328" width="26" height="40" rx="9" stroke="none"/><rect x="366" y="328" width="26" height="40" rx="9" stroke="none"/>
+  </g><path d="M236 174 L236 232 L286 203 Z" stroke="#000" stroke-width="12" stroke-linejoin="round"/></mask>
+  <rect x="84" y="136" width="344" height="240" fill="currentColor" mask="url(#couch)"/>
+</svg>`
 const MOUSE = window.matchMedia('(hover: hover) and (pointer: fine)')
 const KEYBOARD = {
   ArrowUp: 'up',
@@ -152,6 +162,9 @@ class PiCouchRemoteCard extends HTMLElement {
         }
         button:active { transform: scale(0.94); background: #323743; }
         button ha-icon { --mdc-icon-size: 28px; }
+        button { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+        .couch { width: 37px; height: 26px; }
+        [data-key=home].holding { background: #4a3714; transition: background ${HOLD}ms linear; }
         .volume { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 14px; margin-top: 14px; }
         .volume button { height: 52px; }
         .mute { display: flex; gap: 8px; justify-content: center; align-items: center; }
@@ -179,7 +192,7 @@ class PiCouchRemoteCard extends HTMLElement {
         </div>
         <div class="row">
           <button data-key="back" title="Back"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
-          <button data-key="home" title="Home"><ha-icon icon="mdi:television"></ha-icon></button>
+          <button data-key="home" title="Home (hold: Who's watching?)">${COUCH}</button>
           <button data-key="playpause" title="Play / Pause"><ha-icon icon="mdi:play-pause"></ha-icon></button>
         </div>
         <div class="volume">
@@ -194,9 +207,10 @@ class PiCouchRemoteCard extends HTMLElement {
     this._dot = root.querySelector('.dot')
     this._flash = root.querySelector('.flash')
     this._hint = root.querySelector('.hint')
-    root.querySelectorAll('[data-key]').forEach((b) =>
-      b.addEventListener('click', () => this._send(b.dataset.key)),
-    )
+    root.querySelectorAll('[data-key]').forEach((b) => {
+      if (b.dataset.key === 'home') this._bindHome(b)
+      else b.addEventListener('click', () => this._send(b.dataset.key))
+    })
     root.querySelector('.power').addEventListener('click', () => this._power())
     // On a computer, the keyboard works once the card has been clicked.
     const card = root.querySelector('ha-card')
@@ -210,6 +224,34 @@ class PiCouchRemoteCard extends HTMLElement {
       this._send(key)
     })
     this._bindPad()
+  }
+
+  // Tap Home to go home; hold it to log off to "Who's watching?".
+  _bindHome(b) {
+    let timer = null
+    let held = false
+    const cancel = () => {
+      clearTimeout(timer)
+      timer = null
+      b.classList.remove('holding')
+    }
+    b.addEventListener('pointerdown', () => {
+      held = false
+      b.classList.add('holding')
+      timer = setTimeout(() => {
+        cancel()
+        held = true
+        this._send('power')
+      }, HOLD)
+    })
+    b.addEventListener('pointerup', cancel)
+    b.addEventListener('pointerleave', cancel)
+    b.addEventListener('pointercancel', cancel)
+    b.addEventListener('contextmenu', (e) => e.preventDefault())
+    b.addEventListener('click', () => {
+      if (held) held = false
+      else this._send('home')
+    })
   }
 
   _bindPad() {
@@ -264,7 +306,7 @@ class PiCouchRemoteCard extends HTMLElement {
       this._flash.className = `flash ${key} go`
     }
     // The Home Assistant app turns this into a vibration.
-    window.dispatchEvent(new CustomEvent('haptic', { detail: key === 'select' ? 'medium' : 'light' }))
+    window.dispatchEvent(new CustomEvent('haptic', { detail: key === 'power' ? 'heavy' : key === 'select' ? 'medium' : 'light' }))
   }
 
   _send(key) {

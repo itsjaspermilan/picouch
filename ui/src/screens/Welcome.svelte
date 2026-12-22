@@ -42,6 +42,7 @@
 </script>
 
 <section class="welcome">
+  <img class="mark" src="/icon.svg" alt="" />
   <h1>Welcome to Pi<span>Couch</span></h1>
   <p class="lead">Choose your Jellyfin server to get started.</p>
 
@@ -80,6 +81,11 @@
     align-items: center;
     justify-content: center;
     gap: 24px;
+  }
+  .mark {
+    width: 168px;
+    height: 168px;
+    filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.5));
   }
   h1 {
     font-size: 88px;
