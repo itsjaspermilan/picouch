@@ -53,7 +53,7 @@ class FocusEngine {
   }
 
   focus(el: HTMLElement) {
-    if (!this.options.has(el) || this.options.get(el)?.disabled) return
+    if (!this.options.has(el) || this.options.get(el)?.disabled || el.closest('[inert]')) return
     if (this.current && this.current !== el) this.current.removeAttribute('data-focused')
     this.current = el
     el.setAttribute('data-focused', '')
@@ -118,7 +118,14 @@ class FocusEngine {
 
   private isCandidate(el: HTMLElement) {
     const opts = this.options.get(el)
-    return !!opts && !opts.disabled && this.inActiveScope(el) && el.getClientRects().length > 0
+    return (
+      !!opts &&
+      !opts.disabled &&
+      this.inActiveScope(el) &&
+      el.getClientRects().length > 0 &&
+      // Hidden-but-alive content (other tabs, covered screens) is inert.
+      !el.closest('[inert]')
+    )
   }
 
   private candidates(): HTMLElement[] {

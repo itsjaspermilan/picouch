@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { discover, tmdb, type DItem, type DPerson } from '../lib/api'
+  import { onMount, untrack } from 'svelte'
+  import { discover, keep, tmdb, type DItem, type DPerson } from '../lib/api'
   import { openDItem } from '../lib/discover'
   import Backdrop from '../components/Backdrop.svelte'
   import DiscoverCard from '../components/DiscoverCard.svelte'
@@ -9,15 +9,16 @@
   /** A person's best-known work, from TMDB through Seerr. */
   let { id, name }: { id: number; name: string } = $props()
 
-  let person = $state<DPerson | null>(null)
+  let person = $state<DPerson | null>(untrack(() => discover.person.peek(id)) ?? null)
   let error = $state('')
   let focused = $state<DItem | null>(null)
 
   onMount(async () => {
     try {
-      person = await discover.person(id)
+      const fresh = await discover.person(id)
+      person = person ? keep(person, fresh) : fresh
     } catch (e) {
-      error = (e as Error).message
+      if (!person) error = (e as Error).message
     }
   })
 

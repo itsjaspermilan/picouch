@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { discover, tmdb, type DItem, type DSeason, type DTitle } from '../lib/api'
+  import { onMount, untrack } from 'svelte'
+  import { discover, keep, tmdb, type DItem, type DSeason, type DTitle } from '../lib/api'
   import { focusScope, focusable } from '../lib/focus'
   import { onKey } from '../lib/input'
   import { nav } from '../lib/nav.svelte'
@@ -16,7 +16,7 @@
 
   let { type, id, preview }: { type: 'movie' | 'tv'; id: number; preview?: DItem } = $props()
 
-  let title = $state<DTitle | null>(null)
+  let title = $state<DTitle | null>(untrack(() => discover.title.peek(type, id)) ?? null)
   let error = $state('')
   let busy = $state(false)
   let picking = $state(false)
@@ -36,9 +36,10 @@
 
   async function load() {
     try {
-      title = await discover.title(type, id)
+      const fresh = await discover.title(type, id)
+      title = title ? keep(title, fresh) : fresh
     } catch (e) {
-      error = (e as Error).message
+      if (!title) error = (e as Error).message
     }
   }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { library, type BrowseKind, type BrowseSort, type Item } from '../lib/api'
+  import { keep, library, type BrowseKind, type BrowseSort, type Item } from '../lib/api'
   import { focusable } from '../lib/focus'
   import { openItem } from '../lib/open'
   import Card from './Card.svelte'
@@ -26,10 +26,21 @@
 
   async function reload() {
     const gen = ++generation
-    items = []
-    total = 0
     error = ''
-    await more(gen)
+    const opts = { sort, unwatched, limit: pageSize }
+    const cached = library.browse.peek(kind, opts)
+    items = cached?.items ?? []
+    total = cached?.total ?? 0
+    if (!cached) return more(gen)
+    // Seen before: it's already on screen; refresh the first page quietly.
+    try {
+      const page = await library.browse(kind, opts)
+      if (gen !== generation) return
+      items = keep(items, [...page.items, ...items.slice(page.items.length)])
+      total = page.total
+    } catch {
+      // Keep showing what we have.
+    }
   }
 
   async function more(gen = generation) {

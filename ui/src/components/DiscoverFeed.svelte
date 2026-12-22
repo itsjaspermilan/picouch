@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { ApiError, discover, seerr, tmdb, type DItem, type DRow, type Tile } from '../lib/api'
+  import { ApiError, discover, keep, markStale, seerr, tmdb, type DItem, type DRow, type Tile } from '../lib/api'
   import { onEvent } from '../lib/input'
   import Backdrop from './Backdrop.svelte'
   import Button from './Button.svelte'
@@ -16,9 +16,22 @@
   let focusedTile = $state<Tile | null>(null)
   let generation = $state(0)
 
+  // Last visit's rows show straight away; load() refreshes them quietly.
+  function fromCache() {
+    const st = seerr.status.peek()
+    if (st && !st.configured) {
+      setup = true
+      return
+    }
+    const cachedRows = discover.rows.peek()
+    if (!cachedRows) return
+    rows = cachedRows
+    focused = discover.list.peek('trending')?.items[0] ?? null
+  }
+
   async function load() {
+    if (error) rows = null
     error = ''
-    rows = null
     try {
       const st = await seerr.status()
       if (!st.configured) {
@@ -26,8 +39,12 @@
         return
       }
       setup = false
-      rows = await discover.rows()
-      generation++
+      const fresh = await discover.rows()
+      // New rows remount the feed; the same rows keep their place and focus.
+      if (rows === null || keep(rows, fresh) !== rows) {
+        rows = fresh
+        generation++
+      }
       // Something to look at before the first row is focused.
       discover
         .list('trending')
@@ -35,15 +52,21 @@
         .catch(() => {})
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setup = true
-      else error = (e as Error).message
-      rows = []
+      else if (rows === null) {
+        error = (e as Error).message
+        rows = []
+      }
     }
   }
 
   onMount(() => {
+    fromCache()
     load()
     // Another device (or the phone remote) may connect Seerr.
-    return onEvent('seerr', load)
+    return onEvent('seerr', () => {
+      markStale()
+      load()
+    })
   })
 
   function onfocusitem(item: DItem | null, tile?: Tile) {

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, tmdb } from './lib/api'
-  import { focusScope } from './lib/focus'
+  import { api, markStale, tmdb } from './lib/api'
+  import { cubicOut } from 'svelte/easing'
+  import type { TransitionConfig } from 'svelte/transition'
+  import { focusEngine, focusScope } from './lib/focus'
   import { onEvent, onKey, startInput } from './lib/input'
   import { nav } from './lib/nav.svelte'
   import { player } from './lib/player.svelte'
@@ -13,6 +15,23 @@
   import Welcome from './screens/Welcome.svelte'
 
   let ready = $state(false)
+
+  // Pages slide in from the right and back out to the right; the page underneath
+  // drifts left (see .below). Starting over (Home, profile switch) cross-fades.
+  const slide = 140
+  function screenIn(_: HTMLElement): TransitionConfig {
+    if (nav.direction === 'reset') {
+      return { duration: 320, easing: cubicOut, css: (t) => `opacity: ${t}; transform: scale(${0.98 + 0.02 * t})` }
+    }
+    return { duration: 380, easing: cubicOut, css: (t, u) => `opacity: ${t}; transform: translateX(${u * slide}px)` }
+  }
+  function screenOut(node: HTMLElement): TransitionConfig {
+    // Leaving now: stop taking focus and keys while it animates away.
+    node.inert = true
+    focusEngine.popScope(node)
+    if (nav.direction === 'reset') return { duration: 220, css: (t) => `opacity: ${t}` }
+    return { duration: 320, easing: cubicOut, css: (t, u) => `opacity: ${t}; transform: translateX(${u * slide}px)` }
+  }
 
   async function boot() {
     for (;;) {
@@ -59,10 +78,15 @@
       if (player.state.state !== 'idle') return
       toast.showCard({ title: n.title, message: n.message, image: tmdb(n.image, 300, 'backdrop') })
     })
+    // Request statuses and Seerr settings change on the server side.
+    const offRequests = onEvent('requests', markStale)
+    const offSeerr = onEvent('seerr', markStale)
     boot()
     return () => {
       off()
       offNotify()
+      offRequests()
+      offSeerr()
     }
   })
 </script>
@@ -73,8 +97,10 @@
 
 {#each nav.stack as entry, i (entry.id)}
   <div
-    class={['screen', { hidden: i < nav.stack.length - 1 }]}
+    class={['screen', { below: i < nav.stack.length - 1 }]}
     inert={i < nav.stack.length - 1}
+    in:screenIn
+    out:screenOut
     {@attach focusScope}
   >
     <entry.component {...entry.props} />
@@ -101,9 +127,18 @@
   .screen {
     position: fixed;
     inset: 0;
-    animation: screen-in 280ms var(--ease);
+    transition:
+      transform 380ms var(--ease),
+      opacity 380ms var(--ease),
+      visibility 0s;
   }
-  .hidden {
+  .below {
+    opacity: 0;
     visibility: hidden;
+    transform: translateX(-80px);
+    transition:
+      transform 380ms var(--ease),
+      opacity 300ms var(--ease),
+      visibility 0s 380ms;
   }
 </style>

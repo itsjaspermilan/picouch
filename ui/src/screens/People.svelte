@@ -1,18 +1,20 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { img, library, type Item, type Person } from '../lib/api'
+  import { onMount, untrack } from 'svelte'
+  import { img, keep, library, type Item, type Person } from '../lib/api'
   import { openItem } from '../lib/open'
   import Card from '../components/Card.svelte'
   import Spinner from '../components/Spinner.svelte'
 
   let { person }: { person: Person } = $props()
-  let items = $state<Item[] | null>(null)
+  let items = $state<Item[] | null>(untrack(() => library.personItems.peek(person.id))?.items ?? null)
   let error = $state('')
 
   onMount(async () => {
     try {
-      items = (await library.personItems(person.id)).items
+      const fresh = (await library.personItems(person.id)).items
+      items = items ? keep(items, fresh) : fresh
     } catch (e) {
+      if (items) return
       error = (e as Error).message
       items = []
     }

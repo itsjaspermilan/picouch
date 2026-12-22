@@ -51,6 +51,93 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
+// Response cache: screens render the last known data straight away (peek) and
+// refresh it in the background, so moving around never shows a spinner twice.
+
+interface Cached {
+  text: string
+  at: number
+}
+
+const cache = new Map<string, Cached>()
+const inflight = new Map<string, Promise<string>>()
+const cacheLimit = 300
+/** A just-fetched (e.g. prefetched) response is reused instead of asking again. */
+const freshFor = 10_000
+
+async function fetchText(path: string): Promise<string> {
+  let res: Response
+  try {
+    res = await fetch(path)
+  } catch {
+    throw new ApiError(0, "Can't reach PiCouch")
+  }
+  const text = await res.text()
+  if (!res.ok) {
+    let message = `Something went wrong (${res.status})`
+    try {
+      message = JSON.parse(text).error ?? message
+    } catch {
+      // Not JSON; keep the generic message.
+    }
+    throw new ApiError(res.status, message)
+  }
+  return text
+}
+
+function cachedGet(path: string): Promise<string> {
+  const hit = cache.get(path)
+  if (hit && Date.now() - hit.at < freshFor) return Promise.resolve(hit.text)
+  let pending = inflight.get(path)
+  if (!pending) {
+    pending = fetchText(path)
+      .then((text) => {
+        cache.delete(path)
+        cache.set(path, { text, at: Date.now() })
+        if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!)
+        return text
+      })
+      .finally(() => inflight.delete(path))
+    inflight.set(path, pending)
+  }
+  return pending
+}
+
+export interface Endpoint<A extends unknown[], T> {
+  (...args: A): Promise<T>
+  /** The last response for these arguments, however old, or undefined. */
+  peek(...args: A): T | undefined
+}
+
+/** A cached GET endpoint. Every call returns a private copy, so screens may change what they get. */
+function cached<A extends unknown[], R, T = R>(path: (...args: A) => string, map?: (raw: R) => T): Endpoint<A, T> {
+  const parse = (text: string) => {
+    const raw = JSON.parse(text) as R
+    return map ? map(raw) : (raw as unknown as T)
+  }
+  const fn = async (...args: A) => parse(await cachedGet(path(...args)))
+  fn.peek = (...args: A) => {
+    const hit = cache.get(path(...args))
+    return hit ? parse(hit.text) : undefined
+  }
+  return fn
+}
+
+/** Something changed (watched, requested, playback ended): refetch everything next time, but keep showing it meanwhile. */
+export function markStale() {
+  for (const entry of cache.values()) entry.at = 0
+}
+
+/** Forget everything, e.g. when another profile takes over. */
+export function clearCache() {
+  cache.clear()
+}
+
+/** `current` if `fresh` holds the same data, so unchanged refreshes don't re-render. */
+export function keep<T>(current: T, fresh: T): T {
+  return JSON.stringify(current) === JSON.stringify(fresh) ? current : fresh
+}
+
 export const api = {
   status: () => request<Status>('GET', '/api/status'),
   youtube: () => request<YouTubeState>('GET', '/api/youtube'),
@@ -63,7 +150,10 @@ export const api = {
   avatarUrl: (id: string) => `/api/profiles/${id}/avatar`,
   passwordLogin: (id: string, password: string) =>
     request<Profile>('POST', `/api/profiles/${id}/password`, { password }),
-  activate: (id: string) => request<Profile>('POST', `/api/profiles/${id}/activate`),
+  activate: (id: string) => {
+    clearCache()
+    return request<Profile>('POST', `/api/profiles/${id}/activate`)
+  },
   signOut: (id: string) => request<void>('POST', `/api/profiles/${id}/signout`),
   startQuickConnect: () => request<{ id: string; code: string }>('POST', '/api/quickconnect'),
   /** Resolves to the signed-in profile, or null while still waiting. */
@@ -140,26 +230,64 @@ export interface Page {
 export type BrowseKind = 'movies' | 'shows'
 export type BrowseSort = 'added' | 'name' | 'year' | 'rating' | 'recent'
 
+export interface BrowseOptions {
+  sort?: BrowseSort
+  start?: number
+  limit?: number
+  unwatched?: boolean
+}
+
 export const library = {
-  home: () => request<HomeRow[]>('GET', '/api/home'),
-  browse: (kind: BrowseKind, opts: { sort?: BrowseSort; start?: number; limit?: number; unwatched?: boolean } = {}) => {
+  home: cached<[], HomeRow[]>(() => '/api/home'),
+  browse: cached<[BrowseKind, BrowseOptions?], Page>((kind, opts = {}) => {
     const q = new URLSearchParams()
     if (opts.sort) q.set('sort', opts.sort)
     if (opts.start) q.set('start', String(opts.start))
     if (opts.limit) q.set('limit', String(opts.limit))
     if (opts.unwatched) q.set('unwatched', '1')
-    return request<Page>('GET', `/api/browse/${kind}?${q}`)
+    return `/api/browse/${kind}?${q}`
+  }),
+  search: cached<[string], Page>((term) => `/api/search?q=${encodeURIComponent(term)}`),
+  item: cached<[string], ItemDetail>((id) => `/api/items/${id}`),
+  seasons: cached<[string], Item[]>((id) => `/api/items/${id}/seasons`),
+  episodes: cached<[string, string?], Item[]>(
+    (id, seasonId) => `/api/items/${id}/episodes${seasonId ? `?season=${seasonId}` : ''}`,
+  ),
+  nextUp: cached<[string], { item: Item | null }, Item | null>((id) => `/api/items/${id}/nextup`, (r) => r.item),
+  personItems: cached<[string], Page>((id) => `/api/people/${id}/items`),
+  similar: cached<[string], Item[]>((id) => `/api/items/${id}/similar`),
+  setPlayed: async (id: string, played: boolean) => {
+    await request<void>('PUT', `/api/items/${id}/played`, { played })
+    markStale()
   },
-  search: (term: string) => request<Page>('GET', `/api/search?q=${encodeURIComponent(term)}`),
-  item: (id: string) => request<ItemDetail>('GET', `/api/items/${id}`),
-  seasons: (id: string) => request<Item[]>('GET', `/api/items/${id}/seasons`),
-  episodes: (id: string, seasonId?: string) =>
-    request<Item[]>('GET', `/api/items/${id}/episodes${seasonId ? `?season=${seasonId}` : ''}`),
-  nextUp: async (id: string) => (await request<{ item: Item | null }>('GET', `/api/items/${id}/nextup`)).item,
-  personItems: (id: string) => request<Page>('GET', `/api/people/${id}/items`),
-  similar: (id: string) => request<Item[]>('GET', `/api/items/${id}/similar`),
-  setPlayed: (id: string, played: boolean) => request<void>('PUT', `/api/items/${id}/played`, { played }),
-  setFavorite: (id: string, favorite: boolean) => request<void>('PUT', `/api/items/${id}/favorite`, { favorite }),
+  setFavorite: async (id: string, favorite: boolean) => {
+    await request<void>('PUT', `/api/items/${id}/favorite`, { favorite })
+    markStale()
+  },
+}
+
+let prefetchTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Warm the cache for what's likely opened next, once focus rests on it for a moment. */
+export function prefetch(load: () => Promise<unknown>) {
+  clearTimeout(prefetchTimer)
+  prefetchTimer = setTimeout(() => load().catch(() => {}), 350)
+}
+
+/** Everything a library page needs to open instantly. */
+export function prefetchItem(item: Item) {
+  prefetch(async () => {
+    const id = (item.type === 'Episode' || item.type === 'Season') && item.seriesId ? item.seriesId : item.id
+    const detail = await library.item(id)
+    if (detail.type === 'Series') {
+      const [seasons, next] = await Promise.all([
+        library.seasons(id),
+        item.type === 'Episode' ? library.item(item.id) : library.nextUp(id),
+      ])
+      const season = (item.type === 'Season' ? item.id : undefined) ?? next?.seasonId ?? seasons[0]?.id
+      if (season) await library.episodes(id, season)
+    }
+  })
 }
 
 export interface PlayerState {
@@ -295,26 +423,47 @@ export interface DPerson {
 export type DSort = 'popular' | 'top' | 'new'
 
 export const seerr = {
-  status: () => request<SeerrStatus>('GET', '/api/seerr'),
+  status: cached<[], SeerrStatus>(() => '/api/seerr'),
   detect: () => request<SeerrFound[]>('GET', '/api/seerr/detect'),
-  connect: (address: string) => request<SeerrStatus>('POST', '/api/seerr', { address }),
-  forget: () => request<void>('DELETE', '/api/seerr'),
+  connect: async (address: string) => {
+    const st = await request<SeerrStatus>('POST', '/api/seerr', { address })
+    clearCache()
+    return st
+  },
+  forget: async () => {
+    await request<void>('DELETE', '/api/seerr')
+    clearCache()
+  },
 }
 
 export const discover = {
-  rows: () => request<DRow[]>('GET', '/api/discover'),
-  list: (src: string, page = 1, sort?: DSort) => {
+  rows: cached<[], DRow[]>(() => '/api/discover'),
+  list: cached<[string, number?, DSort?], DList>((src, page = 1, sort) => {
     const q = new URLSearchParams({ src, page: String(page) })
     if (sort) q.set('sort', sort)
-    return request<DList>('GET', `/api/discover/list?${q}`)
+    return `/api/discover/list?${q}`
+  }),
+  tiles: cached<[string], Tile[]>((set) => `/api/discover/tiles/${set}`),
+  title: cached<['movie' | 'tv', number], DTitle>((type, id) => `/api/discover/title/${type}/${id}`),
+  request: async (type: 'movie' | 'tv', id: number, seasons?: number[]) => {
+    const title = await request<DTitle>('POST', '/api/discover/request', { type, id, seasons })
+    markStale()
+    return title
   },
-  tiles: (set: string) => request<Tile[]>('GET', `/api/discover/tiles/${set}`),
-  title: (type: 'movie' | 'tv', id: number) => request<DTitle>('GET', `/api/discover/title/${type}/${id}`),
-  request: (type: 'movie' | 'tv', id: number, seasons?: number[]) =>
-    request<DTitle>('POST', '/api/discover/request', { type, id, seasons }),
-  person: (id: number) => request<DPerson>('GET', `/api/discover/person/${id}`),
-  search: (term: string) => request<DList>('GET', `/api/discover/search?q=${encodeURIComponent(term)}`),
+  person: cached<[number], DPerson>((id) => `/api/discover/person/${id}`),
+  search: cached<[string], DList>((term) => `/api/discover/search?q=${encodeURIComponent(term)}`),
+  // Random every time: never cached.
   surprise: () => request<DItem>('GET', '/api/discover/surprise'),
+}
+
+/** Warms a Seerr title page (titles already in the library open their library page). */
+export function prefetchDItem(item: DItem) {
+  if (item.type === 'person') return prefetch(() => discover.person(item.id))
+  if (item.status === 'available' && item.libraryId) {
+    const id = item.libraryId
+    return prefetch(() => library.item(id))
+  }
+  prefetch(() => discover.title(item.type as 'movie' | 'tv', item.id))
 }
 
 const tmdbSizes = {

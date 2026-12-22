@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { img, type Item } from '../lib/api'
+  import { img, prefetchItem, type Item } from '../lib/api'
   import { focusable } from '../lib/focus'
   import { cardSubtitle, cardTitle, remaining } from '../lib/format'
 
@@ -13,6 +13,7 @@
     title,
     description,
     width: widthProp,
+    prefetch = true,
   }: {
     item: Item
     variant?: 'poster' | 'landscape'
@@ -24,6 +25,8 @@
     /** A couple of lines of text under the label, e.g. an episode synopsis. */
     description?: string
     width?: number
+    /** Warm the item's page while focus rests here. */
+    prefetch?: boolean
   } = $props()
 
   const width = $derived(widthProp ?? (variant === 'poster' ? 232 : 416))
@@ -40,7 +43,10 @@
   class={['card', variant]}
   data-id={item.id}
   style:--w="{width}px"
-  {@attach focusable({ onSelect: () => onselect(item), onFocus: () => onfocus?.(item), autofocus })}
+  {@attach focusable({ onSelect: () => onselect(item), onFocus: () => {
+        onfocus?.(item)
+        if (prefetch) prefetchItem(item)
+      }, autofocus })}
 >
   <div class="art">
     {#if src && !failed}

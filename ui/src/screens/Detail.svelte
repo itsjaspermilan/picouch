@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { img, library, type Item, type ItemDetail, type Person } from '../lib/api'
+  import { img, keep, library, type Item, type ItemDetail, type Person } from '../lib/api'
   import { focusEngine, focusable } from '../lib/focus'
   import { duration, episodeCode, remaining, years } from '../lib/format'
   import { nav } from '../lib/nav.svelte'
@@ -32,32 +32,58 @@
   const firstEpisode = $derived(seasons.length ? episodes[seasons[0].id]?.[0] : undefined)
   const playable = $derived(isShow ? (target ?? firstEpisode ?? null) : item)
 
+  /** Paints the page from the last visit (or a prefetch) before anything is fetched. */
+  function fromCache() {
+    const detail = library.item.peek(id)
+    if (!detail) return
+    item = detail
+    similar = library.similar.peek(id) ?? []
+    if (detail.type !== 'Series') return
+    const s = library.seasons.peek(id)
+    const t = episodeId ? library.item.peek(episodeId) : library.nextUp.peek(id)
+    if (!s || t === undefined) return
+    seasons = s
+    target = t
+    showSeason(seasonId ?? t?.seasonId ?? s[0]?.id)
+  }
+
   async function load() {
     try {
       const detail = await library.item(id)
-      item = detail
+      item = item ? keep(item, detail) : detail
       if (detail.type === 'Series') {
         const [s, t] = await Promise.all([
           library.seasons(id),
           episodeId ? library.item(episodeId) : library.nextUp(id),
         ])
-        seasons = s
-        target = t
-        await showSeason(seasonId ?? t?.seasonId ?? s[0]?.id)
+        seasons = keep(seasons, s)
+        target = target ? keep(target, t) : t
+        if (activeSeason) await refreshEpisodes(activeSeason)
+        else await showSeason(seasonId ?? t?.seasonId ?? s[0]?.id)
         // "Play from the start" needs the first season's episodes.
         if (s[0] && !t) await loadEpisodes(s[0].id).catch(() => {})
       }
     } catch (e) {
-      error = (e as Error).message
+      if (!item) error = (e as Error).message
     }
     library
       .similar(id)
-      .then((s) => (similar = s))
+      .then((s) => (similar = keep(similar, s)))
       .catch(() => {})
   }
 
   async function loadEpisodes(season: string) {
-    if (!episodes[season]) episodes[season] = await library.episodes(id, season)
+    if (episodes[season]) return
+    const cached = library.episodes.peek(id, season)
+    if (cached) {
+      episodes[season] = cached
+      refreshEpisodes(season).catch(() => {})
+    } else episodes[season] = await library.episodes(id, season)
+  }
+
+  async function refreshEpisodes(season: string) {
+    const fresh = await library.episodes(id, season)
+    episodes[season] = episodes[season] ? keep(episodes[season], fresh) : fresh
   }
 
   async function showSeason(season: string | undefined) {
@@ -89,8 +115,9 @@
     if (fresh.type === 'Series') {
       target = episodeId ? await library.item(episodeId) : await library.nextUp(id)
       const current = activeSeason
-      episodes = {}
-      if (current) await loadEpisodes(current)
+      // Other seasons refetch when opened; the visible one updates in place.
+      episodes = current && episodes[current] ? { [current]: episodes[current] } : {}
+      if (current) await refreshEpisodes(current)
     }
   }
 
@@ -121,6 +148,7 @@
   }
 
   onMount(() => {
+    fromCache()
     load()
   })
 
@@ -243,6 +271,7 @@
                 {#each episodes[activeSeason] as ep (ep.id)}
                   <Card
                     item={ep}
+                    prefetch={false}
                     variant="landscape"
                     title={`${ep.episode ?? ''}${ep.episode != null ? '. ' : ''}${ep.name}`}
                     subtitle={ep.position ? remaining(ep) : duration(ep.runtime)}

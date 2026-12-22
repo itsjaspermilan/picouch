@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tmdb, type DItem } from '../lib/api'
+  import { prefetchDItem, tmdb, type DItem } from '../lib/api'
   import { releaseLabel, statusLabel } from '../lib/discover'
   import { focusable } from '../lib/focus'
 
@@ -40,7 +40,10 @@
   class={['dcard', variant, { person: item.type === 'person' }]}
   data-key={item.key}
   style:--w="{width}px"
-  {@attach focusable({ onSelect: () => onselect(item), onFocus: () => onfocus?.(item), autofocus })}
+  {@attach focusable({ onSelect: () => onselect(item), onFocus: () => {
+        onfocus?.(item)
+        prefetchDItem(item)
+      }, autofocus })}
 >
   {#if variant === 'ranked' && rank}
     <span class="rank" aria-hidden="true">{rank}</span>

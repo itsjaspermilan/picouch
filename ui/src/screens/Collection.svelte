@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { discover, tmdb, type DItem, type DSort } from '../lib/api'
+  import { discover, keep, tmdb, type DItem, type DSort } from '../lib/api'
   import { openDItem } from '../lib/discover'
   import { focusable } from '../lib/focus'
   import Backdrop from '../components/Backdrop.svelte'
@@ -60,13 +60,30 @@
   $effect(() => {
     void sort
     untrack(() => {
-      generation++
-      items = []
-      page = 0
-      pages = 1
+      const gen = ++generation
       error = ''
       loading = false
-      more()
+      const cached = discover.list.peek(src, 1, sortable ? sort : undefined)
+      if (!cached?.items.length) {
+        items = []
+        page = 0
+        pages = 1
+        more()
+        return
+      }
+      // Seen before: show it now and refresh the first page underneath.
+      items = cached.items
+      page = cached.page
+      pages = cached.pages
+      started = true
+      discover
+        .list(src, 1, sortable ? sort : undefined)
+        .then((res) => {
+          if (gen !== generation) return
+          const keys = new Set(res.items.map((i) => i.key))
+          items = keep(items, [...res.items, ...items.slice(cached.items.length).filter((i) => !keys.has(i.key))])
+        })
+        .catch(() => {})
     })
   })
 

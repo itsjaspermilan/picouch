@@ -1,4 +1,4 @@
-import { playback, type PlayerState } from './api'
+import { markStale, playback, type PlayerState } from './api'
 import { onEvent } from './input'
 
 /** Mirrors the daemon's player so screens can react to playback. */
@@ -16,7 +16,11 @@ class PlayerStore {
   private set(s: PlayerState) {
     const was = this.state.state
     this.state = s
-    if (s.state === 'idle' && was !== 'idle') this.ended++
+    if (s.state === 'idle' && was !== 'idle') {
+      // Resume points, watched marks and Next Up have moved on.
+      markStale()
+      this.ended++
+    }
   }
 }
 

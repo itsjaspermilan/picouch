@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { discover, type DItem, type DRow, type Tile as TileT } from '../lib/api'
+  import { onMount, untrack } from 'svelte'
+  import { discover, keep, markStale, type DItem, type DRow, type Tile as TileT } from '../lib/api'
   import { openDItem, openTile } from '../lib/discover'
   import { focusable } from '../lib/focus'
   import { reveal } from '../lib/reveal'
@@ -26,11 +26,16 @@
   const isTiles = $derived(row.style === 'tiles' || row.style === 'brands')
   const seeAll = $derived(!isTiles && row.style !== 'ranked' && row.src !== 'requests')
 
-  let items = $state<DItem[]>([])
-  let tiles = $state<TileT[]>([])
-  let page = 0
-  let pages = $state(1)
-  let phase = $state<'idle' | 'loading' | 'done' | 'empty'>('idle')
+  // Rows seen before fill in straight away and refresh once they come into view.
+  const cachedTiles = untrack(() => (isTiles ? discover.tiles.peek(row.src.replace(/^tiles:/, '')) : undefined))
+  const cachedList = untrack(() => (isTiles ? undefined : discover.list.peek(row.src, 1)))
+  let items = $state<DItem[]>(untrack(() => cachedList?.items.slice(0, maxItems) ?? []))
+  let tiles = $state<TileT[]>(cachedTiles ?? [])
+  let page = cachedList?.page ?? 0
+  let pages = $state(cachedList?.pages ?? 1)
+  let phase = $state<'idle' | 'loading' | 'done' | 'empty'>(
+    cachedTiles?.length || cachedList?.items.length ? 'done' : 'idle',
+  )
   let el: HTMLElement
 
   async function load(reset = false) {
@@ -39,13 +44,13 @@
     phase = 'loading'
     try {
       if (isTiles) {
-        tiles = await discover.tiles(row.src.replace(/^tiles:/, ''))
+        tiles = keep(tiles, await discover.tiles(row.src.replace(/^tiles:/, '')))
       } else {
         if (reset) page = 0
         const res = await discover.list(row.src, page + 1)
         const seen = new Set(reset ? [] : items.map((i) => i.key))
         const fresh = res.items.filter((i) => !seen.has(i.key))
-        items = (reset ? fresh : [...items, ...fresh]).slice(0, maxItems)
+        items = keep(items, (reset ? fresh : [...items, ...fresh]).slice(0, maxItems))
         page = res.page
         pages = res.pages
       }
@@ -61,13 +66,14 @@
   }
 
   onMount(() => {
-    if (eager) load()
+    const revalidate = phase === 'done'
+    if (eager) load(revalidate)
     else {
       const io = new IntersectionObserver(
         (entries) => {
           if (entries.some((e) => e.isIntersecting)) {
             io.disconnect()
-            load()
+            load(revalidate)
           }
         },
         { root: el.closest('[data-scroller]'), rootMargin: '900px 0px' },
@@ -78,7 +84,13 @@
   })
 
   // Statuses in "Your requests" change as downloads finish.
-  onMount(() => onEvent('requests', () => row.src === 'requests' && load(true)))
+  onMount(() =>
+    onEvent('requests', () => {
+      if (row.src !== 'requests') return
+      markStale()
+      load(true)
+    }),
+  )
 
   function focused(index: number) {
     onfocusitem?.(items[index])

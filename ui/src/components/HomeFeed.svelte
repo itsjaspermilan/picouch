@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { library, tmdb, type DItem, type HomeRow, type Item } from '../lib/api'
+  import { keep, library, tmdb, type DItem, type HomeRow, type Item } from '../lib/api'
   import { openItem, play } from '../lib/open'
   import { player } from '../lib/player.svelte'
   import Backdrop from './Backdrop.svelte'
@@ -11,16 +11,19 @@
   import Row from './Row.svelte'
   import Spinner from './Spinner.svelte'
 
-  let rows = $state<HomeRow[] | null>(null)
+  let rows = $state<HomeRow[] | null>(library.home.peek() ?? null)
   let error = $state('')
   let focused = $state<Item | null>(null)
   const shown = $derived(focused ?? rows?.[0]?.items[0] ?? null)
 
   async function load() {
-    error = ''
     try {
-      rows = await library.home()
+      const fresh = await library.home()
+      error = ''
+      rows = rows ? keep(rows, fresh) : fresh
     } catch (e) {
+      // Offline with something already on screen: keep showing it.
+      if (rows?.length && !error) return
       error = (e as Error).message
       rows = []
     }
@@ -85,7 +88,13 @@
       {#each rows as row (row.id)}
         <Row title={row.title}>
           {#each row.items as it (it.id)}
-            <Card item={it} variant={row.style} onselect={(i) => select(row, i)} onfocus={(i) => (focused = i)} />
+            <Card
+              item={it}
+              variant={row.style}
+              prefetch={row.id !== 'resume' && row.id !== 'nextup'}
+              onselect={(i) => select(row, i)}
+              onfocus={(i) => (focused = i)}
+            />
           {/each}
         </Row>
       {/each}

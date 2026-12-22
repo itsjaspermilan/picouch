@@ -44,10 +44,3 @@ h2,
 p {
   margin: 0;
 }
-
-@keyframes screen-in {
-  from {
-    opacity: 0;
-    transform: scale(0.985);
-  }
-}
