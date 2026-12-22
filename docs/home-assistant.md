@@ -127,6 +127,22 @@ cards:
 same name as the remote. The card picks touchpad or d-pad by whether the device
 has a mouse; add `mode: touchpad` or `mode: buttons` to choose.
 
+For a remote that fills the screen and doesn't scroll, give it a view of its
+own: **Edit dashboard → Add view**, set **View type** to **Panel (single card)**
+and add the PiCouch remote card. In YAML:
+
+```yaml
+views:
+  - title: Remote
+    type: panel
+    cards:
+      - type: custom:picouch-remote-card
+        entity: remote.picouch
+```
+
+The card fills the space in a panel view by itself; `fill: true` or `fill: false`
+overrides that.
+
 Replace `picouch` with your entity names; you can see them on the device page.
 
 ## Security

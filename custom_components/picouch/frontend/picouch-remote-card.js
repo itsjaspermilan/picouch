@@ -2,7 +2,8 @@
 // (one step per swipe distance, so a long swipe moves several times), tap to
 // select, and Back / Home / Play-Pause below. With a mouse (a computer) it
 // shows a d-pad instead, and the arrow keys work once the card is clicked.
-// Set `mode: touchpad` or `mode: buttons` to choose. Loaded by the PiCouch integration.
+// Set `mode: touchpad` or `mode: buttons` to choose. In a panel view (or with
+// `fill: true`) it fills the screen and doesn't scroll. Loaded by the PiCouch integration.
 
 const STEP = 56 // px of travel per arrow press
 const TAP_SLOP = 12 // px a tap may wander
@@ -39,11 +40,18 @@ class PiCouchRemoteCard extends HTMLElement {
     MOUSE.removeEventListener('change', this._onMouse)
   }
 
+  // Home Assistant sets this on the card of a panel view.
+  set isPanel(panel) {
+    this._panel = panel
+    this._applyMode()
+  }
+
   _applyMode() {
     if (!this.shadowRoot) return
     const mode = this._config.mode
     const buttons = mode === 'buttons' || (mode !== 'touchpad' && MOUSE.matches)
     this.shadowRoot.querySelector('ha-card').classList.toggle('buttons', buttons)
+    this.toggleAttribute('fill', this._config.fill ?? !!this._panel)
   }
 
   set hass(hass) {
@@ -73,6 +81,23 @@ class PiCouchRemoteCard extends HTMLElement {
     root.innerHTML = `
       <style>
         :host { display: block; }
+        /* Fill the screen under the header so the page never scrolls. */
+        :host([fill]) {
+          height: calc(100dvh - var(--header-height, 56px) - env(safe-area-inset-top, 0px)
+            - env(safe-area-inset-bottom, 0px));
+          overscroll-behavior: none;
+        }
+        :host([fill]) ha-card {
+          box-sizing: border-box; height: 100%; display: flex; flex-direction: column;
+          border-radius: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+        }
+        :host([fill]) .pad { flex: 1 1 0; min-height: 120px; aspect-ratio: auto; }
+        /* Round, as big as the space left by the header and buttons allows. */
+        :host([fill]) ha-card { container-type: size; }
+        :host([fill]) ha-card.buttons .dpad { flex: none; width: min(100%, 420px, calc(100cqh - 250px)); }
+        :host([fill]) .row, :host([fill]) .volume { flex: none; }
+        :host([fill]) ha-card > * { box-sizing: border-box; width: 100%; max-width: 560px; margin-inline: auto; }
+        :host([fill]) ha-card.buttons .dpad { margin-block: auto; }
         ha-card { padding: 16px; background: #15171c; color: #f2f4f8; border-radius: 24px; overflow: hidden; }
         .top { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-bottom: 14px; }
         .now { flex: 1; min-width: 0; }
