@@ -12,6 +12,9 @@ type Player interface {
 	Play(id string, fromStart bool) error
 	Stop()
 	Key(key string)
+	Pause()
+	Resume()
+	Seek(position float64)
 	State() player.State
 	Active() bool
 }

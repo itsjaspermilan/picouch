@@ -191,3 +191,38 @@ func TestWakeTurnsTheTVOnOnce(t *testing.T) {
 		t.Errorf("state %+v", st)
 	}
 }
+
+func TestPowerOnRetriesWhenTheTVStaysInStandby(t *testing.T) {
+	defer func(d time.Duration) { wakeCheckAfter = d }(wakeCheckAfter)
+	wakeCheckAfter = 20 * time.Millisecond
+	r := newRig(t)
+	count := func(hex string) int {
+		n := 0
+		for _, h := range r.bus.sentHex() {
+			if h == hex {
+				n++
+			}
+		}
+		return n
+	}
+	if err := r.c.PowerOn(); err != nil {
+		t.Fatal(err)
+	}
+	// The TV was still switching off and ignored Image View On.
+	r.recv(0x04, opReportPowerStatus, 0x03)
+	if count("4004") != 2 {
+		t.Fatalf("want a second Image View On, sent %v", r.bus.sentHex())
+	}
+	if st := r.c.State(); st.TV != "on" {
+		t.Errorf("state while retrying %+v", st)
+	}
+	r.eventually(t, "a follow-up power query", func() bool { return count("408f") >= 2 })
+	r.recv(0x04, opReportPowerStatus, 0x00)
+	r.recv(0x04, opReportPowerStatus, 0x01) // later the TV really is off: no more retries
+	if count("4004") != 2 {
+		t.Errorf("retried after the TV came on: %v", r.bus.sentHex())
+	}
+	if st := r.c.State(); st.TV != "standby" {
+		t.Errorf("state %+v", st)
+	}
+}

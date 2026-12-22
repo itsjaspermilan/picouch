@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/itsjaspermilan/picouch/daemon/internal/config"
@@ -104,6 +105,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/player/play", s.playerPlay)
 	mux.HandleFunc("POST /api/player/stop", s.playerStop)
 	mux.HandleFunc("POST /api/player/key", s.playerKey)
+	mux.HandleFunc("POST /api/player/command", s.playerCommand)
+
+	mux.HandleFunc("GET /api/state", s.deviceState)
+	mux.HandleFunc("POST /api/app", s.switchApp)
 
 	mux.HandleFunc("GET /api/youtube", s.youtubeState)
 	mux.HandleFunc("POST /api/youtube/open", s.youtubeOpen)
@@ -117,17 +122,24 @@ func (s *Server) Handler() http.Handler {
 }
 
 var remoteAllowed = map[string]bool{
-	"GET /api/status":    true,
-	"POST /api/input":    true,
-	"GET /api/player":    true,
-	"GET /api/cec":       true,
-	"POST /api/tv/power": true,
+	"GET /api/status":          true,
+	"GET /api/state":           true,
+	"GET /api/events":          true, // filtered to remoteEvents
+	"POST /api/input":          true,
+	"GET /api/player":          true,
+	"POST /api/player/command": true,
+	"POST /api/app":            true,
+	"GET /api/cec":             true,
+	"POST /api/tv/power":       true,
 }
+
+// Artwork for what's playing, so remote controllers can show it.
+const remoteImagePrefix = "GET /api/images/"
 
 func (s *Server) guardRemote(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.AllowRemote && !isLoopback(r.RemoteAddr) && len(r.URL.Path) > 4 && r.URL.Path[:5] == "/api/" &&
-			!remoteAllowed[r.Method+" "+r.URL.Path] {
+			!remoteAllowed[r.Method+" "+r.URL.Path] && !strings.HasPrefix(r.Method+" "+r.URL.Path, remoteImagePrefix) {
 			writeError(w, http.StatusForbidden, "this endpoint is only available on the device")
 			return
 		}
@@ -160,6 +172,8 @@ func (s *Server) jellyfinClient() (*jellyfin.Client, error) {
 var errNoServer = errors.New("no Jellyfin server is set up")
 
 type statusResponse struct {
+	// ID identifies this PiCouch across IP and hostname changes.
+	ID            string          `json:"id"`
 	Version       string          `json:"version"`
 	Hostname      string          `json:"hostname"`
 	Server        *config.Server  `json:"server"`
@@ -168,10 +182,7 @@ type statusResponse struct {
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 	st := s.Store.Get()
-	resp := statusResponse{Version: s.Version, Hostname: s.hostname, Server: st.Server}
-	if p, ok := st.Profiles[st.ActiveProfile]; ok {
-		resp.ActiveProfile = &profileSummary{ID: p.UserID, Name: p.Name, SignedIn: true}
-	}
+	resp := statusResponse{ID: st.DeviceID, Version: s.Version, Hostname: s.hostname, Server: st.Server, ActiveProfile: s.activeProfile()}
 	writeJSON(w, http.StatusOK, resp)
 }
 

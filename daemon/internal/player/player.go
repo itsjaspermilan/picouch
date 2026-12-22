@@ -46,9 +46,14 @@ type Options struct {
 
 // State is what the shell knows about playback.
 type State struct {
-	State    string  `json:"state"` // idle, loading, playing, paused or error
-	ItemID   string  `json:"itemId,omitempty"`
-	Title    string  `json:"title,omitempty"`
+	State  string `json:"state"` // idle, loading, playing, paused or error
+	ItemID string `json:"itemId,omitempty"`
+	Title  string `json:"title,omitempty"`
+	// Type is the Jellyfin item type (Movie, Episode, …); Series, Season and Episode describe episodes.
+	Type     string  `json:"type,omitempty"`
+	Series   string  `json:"series,omitempty"`
+	Season   int     `json:"season,omitempty"`
+	Episode  int     `json:"episode,omitempty"`
 	Position float64 `json:"position"`
 	Duration float64 `json:"duration"`
 	Error    string  `json:"error,omitempty"`
@@ -101,6 +106,7 @@ type session struct {
 	started    bool
 	loaded     bool
 	pos, dur   float64
+	tickAt     time.Time // when pos was last read from mpv
 	paused     bool
 	buffering  bool
 	lastReport time.Time
@@ -214,6 +220,27 @@ func (p *Player) Stop() { p.post(p.stop) }
 // Key handles a remote key while the player is active.
 func (p *Player) Key(key string) { p.post(func() { p.key(key) }) }
 
+// Resume continues paused playback.
+func (p *Player) Resume() {
+	p.post(func() {
+		if s := p.s; s != nil && s.loaded && s.paused {
+			p.togglePause()
+			p.redraw()
+		}
+	})
+}
+
+// Seek jumps to position (seconds).
+func (p *Player) Seek(position float64) {
+	p.post(func() {
+		if s := p.s; s != nil && s.loaded {
+			p.seek(position)
+			s.osdUntil = p.opts.now().Add(osdTimeout)
+			p.redraw()
+		}
+	})
+}
+
 // Pause pauses playback, if anything is playing (e.g. because the TV turned off).
 func (p *Player) Pause() {
 	p.post(func() {
@@ -224,9 +251,13 @@ func (p *Player) Pause() {
 	})
 }
 
+// seekJump is how far (seconds) the position may drift from the clock before it counts as a seek.
+const seekJump = 3
+
 func (p *Player) setState(st State) {
 	p.smu.Lock()
-	changed := p.state.State != st.State || p.state.ItemID != st.ItemID || p.state.Error != st.Error
+	changed := p.state.State != st.State || p.state.ItemID != st.ItemID || p.state.Error != st.Error ||
+		math.Abs(p.state.Position-st.Position) > seekJump
 	p.state = st
 	p.smu.Unlock()
 	if changed && p.opts.Hub != nil {
@@ -698,7 +729,18 @@ func (p *Player) publishPlaying() {
 	if s.paused {
 		st = "paused"
 	}
-	p.setState(State{State: st, ItemID: s.item.ID, Title: s.title, Position: s.pos, Duration: s.dur})
+	it := s.item
+	ps := State{State: st, ItemID: it.ID, Title: s.title, Type: it.Type, Position: s.pos, Duration: s.dur}
+	if it.Type == "Episode" {
+		ps.Series = it.SeriesName
+		if it.ParentIndexNumber != nil {
+			ps.Season = *it.ParentIndexNumber
+		}
+		if it.IndexNumber != nil {
+			ps.Episode = *it.IndexNumber
+		}
+	}
+	p.setState(ps)
 }
 
 func (p *Player) onEOF() {
@@ -727,19 +769,30 @@ func (p *Player) tick() {
 	if s == nil || !s.loaded {
 		return
 	}
+	now := p.opts.now()
 	var pos float64
+	jumped := false
 	if c := p.conn(); c != nil {
 		ctx, cancel := p.cmdCtx()
 		if res, err := c.Command(ctx, "get_property", "time-pos"); err == nil && json.Unmarshal(res, &pos) == nil {
-			s.pos = pos
+			expected := s.pos
+			if !s.paused && !s.tickAt.IsZero() {
+				expected += now.Sub(s.tickAt).Seconds()
+			}
+			jumped = math.Abs(pos-expected) > seekJump
+			s.pos, s.tickAt = pos, now
 		}
 		cancel()
 	}
-	p.smu.Lock()
-	p.state.Position, p.state.Duration = s.pos, s.dur
-	p.smu.Unlock()
+	if jumped {
+		// Seeks (from the remote, scrubbing or Home Assistant) are news to anyone following along.
+		p.publishPlaying()
+	} else {
+		p.smu.Lock()
+		p.state.Position, p.state.Duration = s.pos, s.dur
+		p.smu.Unlock()
+	}
 
-	now := p.opts.now()
 	if s.scrub != nil && now.Sub(s.lastScrubKey) >= scrubCommit {
 		p.commitScrub()
 	}

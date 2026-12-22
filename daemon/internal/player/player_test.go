@@ -391,3 +391,20 @@ func TestIgnoresEndOfOtherFiles(t *testing.T) {
 		t.Errorf("an old file's end changed state to %q", st)
 	}
 }
+
+func TestSeekPublishesThePosition(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+	// The video started at 451s; mpv now reports 600.5s, a jump nobody announced.
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-h.hub:
+			if st, ok := ev.Data.(State); ok && ev.Type == "player" && st.State == "playing" && st.Position == 600.5 {
+				return
+			}
+		case <-timeout:
+			t.Fatal("the new position was never published")
+		}
+	}
+}

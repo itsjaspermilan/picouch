@@ -47,7 +47,7 @@ log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-	sway greetd chromium mpv curl ca-certificates v4l-utils \
+	sway greetd chromium mpv curl ca-certificates v4l-utils avahi-daemon \
 	pipewire pipewire-pulse wireplumber \
 	fonts-inter fonts-jetbrains-mono fonts-noto-core fonts-noto-color-emoji >/dev/null
 
@@ -120,6 +120,23 @@ ExecStart=/usr/bin/chromium --kiosk --app=http://127.0.0.1:8099/ \
 Restart=always
 RestartSec=2
 EOF
+
+log "Announcing PiCouch on the network (for Home Assistant)"
+install -d /etc/avahi/services
+cat >/etc/avahi/services/picouch.service <<'EOF'
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">PiCouch on %h</name>
+  <service>
+    <type>_picouch._tcp</type>
+    <port>8099</port>
+    <txt-record>path=/api</txt-record>
+  </service>
+</service-group>
+EOF
+systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
+systemctl reload avahi-daemon >/dev/null 2>&1 || true
 
 log "Configuring auto-login (greetd)"
 SESSION_ENV=""

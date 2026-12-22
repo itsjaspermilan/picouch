@@ -1,0 +1,33 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add PiCouch",
+        "description": "Enter the address of your PiCouch. You can find it on the TV under Settings → System.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname, for example 192.168.1.50 or picouch.local",
+          "port": "Leave at 8099 unless you changed it"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "PiCouch found",
+        "description": "Add {name} to Home Assistant?"
+      }
+    },
+    "error": {
+      "cannot_connect": "Can't reach PiCouch there. Check the address and that the TV box is on.",
+      "not_picouch": "Something answered, but it isn't PiCouch."
+    },
+    "abort": {
+      "already_configured": "This PiCouch is already set up.",
+      "cannot_connect": "Can't reach PiCouch.",
+      "not_picouch": "That device isn't PiCouch.",
+      "ipv6_not_supported": "PiCouch was found over IPv6, which isn't supported yet."
+    }
+  }
+}

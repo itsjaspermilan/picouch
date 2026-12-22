@@ -3,3 +3,5 @@ node_modules/
 /daemon/internal/web/dist/
 .env
 *.local
+__pycache__/
+.venv/

@@ -7,7 +7,7 @@ screen, one remote and one set of profiles across your
 [Jellyfin](https://jellyfin.org) library, [Seerr](https://github.com/seerr-team/seerr)
 requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 
-> **Status:** early development (milestone 7: playback, Seerr discovery, YouTube and HDMI-CEC work). Not ready for daily use yet.
+> **Status:** early development (milestone 8: playback, Seerr discovery, YouTube, HDMI-CEC and Home Assistant work). Not ready for daily use yet.
 
 ## Goals
 
@@ -20,7 +20,7 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 - **YouTube, signed in per person.** YouTube's TV app with each profile's own Google
   account (and Premium). Sign in once from your phone; Home brings you back.
 - **Plays nicely with your home.** HDMI-CEC power and TV remote control, plus a
-  Home Assistant integration.
+  [Home Assistant integration](docs/home-assistant.md).
 - **Open and hackable.** GPL-3.0, plain Debian underneath, and a system page that
   shows what's going on.
 
@@ -40,6 +40,7 @@ then, see [docs/development.md](docs/development.md).
 | --- | --- | --- |
 | `daemon/` | Go | `picouchd`: serves the UI and API; talks to Jellyfin, Seerr, mpv, CEC and Home Assistant |
 | `ui/` | Svelte 5 + TypeScript | The 10-foot TV interface, shown in a Chromium kiosk |
+| `custom_components/picouch/` | Python | Home Assistant integration (HACS) |
 | `install/` | Bash | Turns a fresh Raspberry Pi OS Lite install into a PiCouch appliance (sway kiosk session) |
 
 Video plays in mpv with hardware decoding. The UI is embedded in the `picouchd` binary.

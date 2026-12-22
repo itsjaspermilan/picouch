@@ -77,8 +77,9 @@ const (
 	repeatEvery = 180 * time.Millisecond
 	repeatMax   = 8 * time.Second
 
-	pollEvery  = time.Minute
-	retryEvery = 30 * time.Second
+	pollEvery   = time.Minute
+	wakeRetries = 2
+	retryEvery  = 30 * time.Second
 )
 
 // bus is a CEC adapter; tests replace it.
@@ -130,6 +131,11 @@ type Controller struct {
 	held     string
 	heldAt   time.Time
 	repeater *time.Timer
+
+	// After PowerOn, check the TV really came on: TVs ignore Image View On while
+	// they are still going into standby. waking counts the retries left.
+	waking    int
+	wakeCheck time.Time
 }
 
 var ErrUnavailable = errors.New("cec: no HDMI-CEC adapter")
@@ -220,6 +226,15 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 			c.handle(m)
 		}
 		c.mu.Lock()
+		checkWake := !c.wakeCheck.IsZero() && time.Now().After(c.wakeCheck)
+		if checkWake {
+			c.wakeCheck = time.Time{}
+		}
+		c.mu.Unlock()
+		if checkWake {
+			c.queryTV()
+		}
+		c.mu.Lock()
 		if pa := b.PhysAddr(); pa != c.pa {
 			// Plugged into another input or the TV came back: the address changed.
 			c.pa = pa
@@ -294,6 +309,9 @@ func (c *Controller) handle(m []byte) {
 			c.setTV("on", &ours)
 		}
 	case opStandby:
+		c.mu.Lock()
+		c.waking, c.wakeCheck = 0, time.Time{}
+		c.mu.Unlock()
 		no := false
 		c.setTV("standby", &no)
 		c.opts.TVOff()
@@ -301,8 +319,24 @@ func (c *Controller) handle(m []byte) {
 		if from == addrTV && len(args) > 0 {
 			switch args[0] {
 			case 0x00, 0x02:
+				c.mu.Lock()
+				c.waking = 0
+				c.mu.Unlock()
 				c.setTV("on", nil)
 			case 0x01, 0x03:
+				c.mu.Lock()
+				retry := c.waking > 0
+				if retry {
+					c.waking--
+					c.wakeCheck = time.Now().Add(wakeCheckAfter)
+				}
+				c.mu.Unlock()
+				if retry {
+					if err := c.sendWake(); err != nil {
+						c.opts.Log.Warn("cannot turn the TV on", "err", err)
+					}
+					return
+				}
 				no := false
 				c.setTV("standby", &no)
 			}
@@ -390,22 +424,36 @@ func (c *Controller) send(to byte, op byte, args ...byte) error {
 
 // PowerOn turns the TV on and switches it to PiCouch (One Touch Play).
 func (c *Controller) PowerOn() error {
+	if err := c.sendWake(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.waking = wakeRetries
+	c.wakeCheck = time.Now().Add(wakeCheckAfter)
+	c.mu.Unlock()
+	yes := true
+	c.setTV("on", &yes)
+	return nil
+}
+
+// wakeCheckAfter is how long a TV gets to come on before PiCouch asks again.
+var wakeCheckAfter = 3 * time.Second
+
+func (c *Controller) sendWake() error {
 	if err := c.send(addrTV, opImageViewOn); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	pa := c.pa
 	c.mu.Unlock()
-	if err := c.send(addrBroadcast, opActiveSource, byte(pa>>8), byte(pa)); err != nil {
-		return err
-	}
-	yes := true
-	c.setTV("on", &yes)
-	return nil
+	return c.send(addrBroadcast, opActiveSource, byte(pa>>8), byte(pa))
 }
 
 // Standby turns the TV off.
 func (c *Controller) Standby() error {
+	c.mu.Lock()
+	c.waking, c.wakeCheck = 0, time.Time{}
+	c.mu.Unlock()
 	if err := c.send(addrTV, opStandby); err != nil {
 		return err
 	}

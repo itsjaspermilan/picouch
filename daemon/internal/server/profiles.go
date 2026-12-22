@@ -259,6 +259,7 @@ func (s *Server) activateProfile(w http.ResponseWriter, r *http.Request) {
 	if s.YouTube != nil {
 		go s.YouTube.CloseUnless(id)
 	}
+	s.publishProfile()
 	writeJSON(w, http.StatusOK, profileSummary{ID: id, Name: p.Name, HasImage: true, SignedIn: true})
 }
 
@@ -284,5 +285,6 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 	if s.YouTube != nil && s.YouTube.State().Profile == id {
 		go s.YouTube.CloseUnless("")
 	}
+	s.publishProfile()
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -60,6 +60,7 @@ func (s *Server) eventsSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 
+	remote := !s.AllowRemote && !isLoopback(r.RemoteAddr)
 	ch, unsubscribe := s.Hub.Subscribe()
 	defer unsubscribe()
 	ctx := conn.CloseRead(r.Context())
@@ -70,6 +71,9 @@ func (s *Server) eventsSocket(w http.ResponseWriter, r *http.Request) {
 		case ev, ok := <-ch:
 			if !ok {
 				return
+			}
+			if remote && !remoteEvents[ev.Type] {
+				continue
 			}
 			writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err := wsjson.Write(writeCtx, conn, ev)

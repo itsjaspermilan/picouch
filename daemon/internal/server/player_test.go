@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -14,7 +15,12 @@ type fakePlayer struct {
 	active bool
 	keys   []string
 	played []string
+	cmds   []string
 }
+
+func (f *fakePlayer) Pause()                { f.cmds = append(f.cmds, "pause") }
+func (f *fakePlayer) Resume()               { f.cmds = append(f.cmds, "play") }
+func (f *fakePlayer) Seek(position float64) { f.cmds = append(f.cmds, fmt.Sprint("seek ", position)) }
 
 func (f *fakePlayer) Play(id string, fromStart bool) error {
 	f.played = append(f.played, id)
