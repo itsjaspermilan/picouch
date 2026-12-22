@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -16,6 +17,7 @@ var validKeys = map[string]bool{
 	"up": true, "down": true, "left": true, "right": true, "select": true,
 	"back": true, "home": true, "menu": true, "playpause": true,
 	"next": true, "previous": true, "stop": true, "power": true,
+	"volumeup": true, "volumedown": true, "mute": true,
 }
 
 func (s *Server) input(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +38,18 @@ func (s *Server) Key(key string) bool {
 	}
 	if key == "power" {
 		s.LogOff()
+		return true
+	}
+	if key == "volumeup" || key == "volumedown" || key == "mute" {
+		// The soundbar or TV does volume, whatever is on screen.
+		if s.CEC == nil {
+			return false
+		}
+		go func() {
+			if err := s.CEC.Volume(key); err != nil {
+				slog.Warn("volume over HDMI-CEC failed", "key", key, "err", err)
+			}
+		}()
 		return true
 	}
 	// While a video is up, the remote drives the player rather than the shell.

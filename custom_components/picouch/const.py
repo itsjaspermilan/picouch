@@ -18,9 +18,19 @@ KEYS = (
     "previous",
     "stop",
     "power",
+    "volumeup",
+    "volumedown",
+    "mute",
 )
 # Friendly aliases people tend to type in automations.
-KEY_ALIASES = {"ok": "select", "enter": "select", "play_pause": "playpause", "prev": "previous"}
+KEY_ALIASES = {
+    "ok": "select",
+    "enter": "select",
+    "play_pause": "playpause",
+    "prev": "previous",
+    "volume_up": "volumeup",
+    "volume_down": "volumedown",
+}
 
 # What can be put on screen (POST /api/app) and how it's shown in Home Assistant.
 APPS = {"home": "PiCouch", "youtube": "YouTube"}

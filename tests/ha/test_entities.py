@@ -123,3 +123,24 @@ async def test_serves_the_remote_card(hass: HomeAssistant, hass_client, client, 
     res = await (await hass_client()).get(urls[0])
     assert res.status == 200
     assert "picouch-remote-card" in await res.text()
+
+
+async def test_volume_over_cec(hass: HomeAssistant, client, events, entry) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(MP).attributes.get("volume_level") is None
+    await push(hass, events, "cec", {**IDLE_STATE["tv"], "volume": 30, "muted": False})
+    attrs = hass.states.get(MP).attributes
+    assert attrs["volume_level"] == 0.3
+    assert attrs["is_volume_muted"] is False
+
+    await hass.services.async_call("media_player", "volume_up", {ATTR_ENTITY_ID: MP}, blocking=True)
+    client.key.assert_awaited_with("volumeup")
+    client.key.reset_mock()
+    await hass.services.async_call(
+        "media_player", "volume_mute", {ATTR_ENTITY_ID: MP, "is_volume_muted": False}, blocking=True
+    )
+    client.key.assert_not_awaited()  # already unmuted; CEC can only toggle
+    await hass.services.async_call(
+        "media_player", "volume_mute", {ATTR_ENTITY_ID: MP, "is_volume_muted": True}, blocking=True
+    )
+    client.key.assert_awaited_with("mute")

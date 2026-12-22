@@ -1,10 +1,23 @@
 // PiCouch remote card: a touchpad like the Apple TV remote. Swipe to move
 // (one step per swipe distance, so a long swipe moves several times), tap to
-// select, and Back / Home / Play-Pause below. Loaded by the PiCouch integration.
+// select, and Back / Home / Play-Pause below. With a mouse (a computer) it
+// shows a d-pad instead, and the arrow keys work once the card is clicked.
+// Set `mode: touchpad` or `mode: buttons` to choose. Loaded by the PiCouch integration.
 
 const STEP = 56 // px of travel per arrow press
 const TAP_SLOP = 12 // px a tap may wander
 const TAP_TIME = 350 // ms a tap may last
+const MOUSE = window.matchMedia('(hover: hover) and (pointer: fine)')
+const KEYBOARD = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  Enter: 'select',
+  Backspace: 'back',
+  Escape: 'back',
+  ' ': 'playpause',
+}
 
 class PiCouchRemoteCard extends HTMLElement {
   setConfig(config) {
@@ -14,6 +27,23 @@ class PiCouchRemoteCard extends HTMLElement {
     this._config = config
     this._queue = Promise.resolve()
     if (!this.shadowRoot) this._build()
+    this._applyMode()
+  }
+
+  connectedCallback() {
+    this._onMouse = () => this._applyMode()
+    MOUSE.addEventListener('change', this._onMouse)
+  }
+
+  disconnectedCallback() {
+    MOUSE.removeEventListener('change', this._onMouse)
+  }
+
+  _applyMode() {
+    if (!this.shadowRoot) return
+    const mode = this._config.mode
+    const buttons = mode === 'buttons' || (mode !== 'touchpad' && MOUSE.matches)
+    this.shadowRoot.querySelector('ha-card').classList.toggle('buttons', buttons)
   }
 
   set hass(hass) {
@@ -22,7 +52,7 @@ class PiCouchRemoteCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 7
+    return 8
   }
 
   getGridOptions() {
@@ -72,7 +102,24 @@ class PiCouchRemoteCard extends HTMLElement {
         .flash.right { background: linear-gradient(to left, rgba(245,165,36,0.28), transparent 45%); }
         .flash.select { background: radial-gradient(circle, rgba(245,165,36,0.30), transparent 60%); }
         @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
-        .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 16px; }
+        .dpad { display: none; position: relative; width: min(100%, 300px); aspect-ratio: 1; margin: 0 auto;
+          border-radius: 50%; background: radial-gradient(circle at 50% 40%, #2a2e37, #1d2027 70%); }
+        ha-card.buttons .pad { display: none; }
+        ha-card.buttons .dpad { display: block; }
+        .dpad button { position: absolute; width: 33%; height: 33%; border-radius: 50%; background: transparent; }
+        .dpad button:hover { background: rgba(255,255,255,0.06); }
+        .dpad button:active { background: rgba(255,255,255,0.12); }
+        .dpad [data-key=up] { top: 2%; left: 33.5%; }
+        .dpad [data-key=down] { bottom: 2%; left: 33.5%; }
+        .dpad [data-key=left] { left: 2%; top: 33.5%; }
+        .dpad [data-key=right] { right: 2%; top: 33.5%; }
+        .dpad [data-key=select] { top: 30%; left: 30%; width: 40%; height: 40%; background: #262a32;
+          font-size: 17px; font-weight: 600; letter-spacing: 0.04em; }
+        .dpad [data-key=select]:hover { background: #2e333c; }
+        .dpad button ha-icon { --mdc-icon-size: 34px; }
+        ha-card:focus { outline: none; }
+        ha-card:focus-visible { box-shadow: 0 0 0 2px #f5a524; }
+        .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 16px; }
         button {
           display: grid; place-items: center; height: 64px; border: 0; border-radius: 999px;
           background: #262a32; color: #f2f4f8; cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -80,10 +127,15 @@ class PiCouchRemoteCard extends HTMLElement {
         }
         button:active { transform: scale(0.94); background: #323743; }
         button ha-icon { --mdc-icon-size: 28px; }
+        .volume { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 14px; margin-top: 14px; }
+        .volume button { height: 52px; }
+        .mute { display: flex; gap: 8px; justify-content: center; align-items: center; }
+        .mute .level { font: 600 15px/1 ui-monospace, monospace; color: #8b93a3; }
+        .mute.muted ha-icon { color: #f5a524; }
         .power { width: 40px; height: 40px; background: transparent; }
         .power.on ha-icon { color: #f5a524; }
       </style>
-      <ha-card>
+      <ha-card tabindex="0">
         <div class="top">
           <div class="now"><div class="title"></div><div class="sub"></div></div>
           <button class="power" title="TV power"><ha-icon icon="mdi:power"></ha-icon></button>
@@ -93,10 +145,24 @@ class PiCouchRemoteCard extends HTMLElement {
           <div class="dot"></div>
           <div class="hint">Swipe to move · tap to select</div>
         </div>
-        <div class="buttons">
+        <div class="dpad">
+          <button data-key="up" title="Up"><ha-icon icon="mdi:chevron-up"></ha-icon></button>
+          <button data-key="left" title="Left"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
+          <button data-key="select" title="OK">OK</button>
+          <button data-key="right" title="Right"><ha-icon icon="mdi:chevron-right"></ha-icon></button>
+          <button data-key="down" title="Down"><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+        </div>
+        <div class="row">
           <button data-key="back" title="Back"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
           <button data-key="home" title="Home"><ha-icon icon="mdi:television"></ha-icon></button>
           <button data-key="playpause" title="Play / Pause"><ha-icon icon="mdi:play-pause"></ha-icon></button>
+        </div>
+        <div class="volume">
+          <button data-key="volumedown" title="Volume down"><ha-icon icon="mdi:volume-minus"></ha-icon></button>
+          <button data-key="mute" class="mute" title="Mute">
+            <ha-icon icon="mdi:volume-high"></ha-icon><span class="level"></span>
+          </button>
+          <button data-key="volumeup" title="Volume up"><ha-icon icon="mdi:volume-plus"></ha-icon></button>
         </div>
       </ha-card>`
     this._pad = root.querySelector('.pad')
@@ -107,6 +173,17 @@ class PiCouchRemoteCard extends HTMLElement {
       b.addEventListener('click', () => this._send(b.dataset.key)),
     )
     root.querySelector('.power').addEventListener('click', () => this._power())
+    // On a computer, the keyboard works once the card has been clicked.
+    const card = root.querySelector('ha-card')
+    card.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') card.focus({ preventScroll: true })
+    })
+    card.addEventListener('keydown', (e) => {
+      const key = KEYBOARD[e.key]
+      if (!key || e.altKey || e.ctrlKey || e.metaKey) return
+      e.preventDefault()
+      this._send(key)
+    })
     this._bindPad()
   }
 
@@ -202,6 +279,13 @@ class PiCouchRemoteCard extends HTMLElement {
     this.shadowRoot.querySelector('.title').textContent = title
     this.shadowRoot.querySelector('.sub').textContent = sub
     this.shadowRoot.querySelector('.power').classList.toggle('on', remote?.state === 'on')
+    // The level is only known when a soundbar reports it over HDMI-CEC.
+    const level = a.volume_level
+    const muted = a.is_volume_muted === true
+    const mute = this.shadowRoot.querySelector('.mute')
+    mute.classList.toggle('muted', muted)
+    mute.querySelector('ha-icon').setAttribute('icon', muted ? 'mdi:volume-off' : 'mdi:volume-high')
+    mute.querySelector('.level').textContent = typeof level === 'number' ? String(Math.round(level * 100)) : ''
   }
 }
 

@@ -11,6 +11,7 @@ type CEC interface {
 	State() cec.State
 	PowerOn() error
 	Standby() error
+	Volume(key string) error
 }
 
 func (s *Server) cecState(w http.ResponseWriter, r *http.Request) {

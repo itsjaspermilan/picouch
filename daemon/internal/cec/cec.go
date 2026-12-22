@@ -6,6 +6,7 @@ package cec
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -31,12 +32,15 @@ const (
 	opGivePowerStatus    = 0x8f
 	opReportPowerStatus  = 0x90
 	opInactiveSource     = 0x9d
+	opGiveAudioStatus    = 0x71
+	opReportAudioStatus  = 0x7a
 	opGiveDeckStatus     = 0x1a
 	opDeckStatus         = 0x1b
 
 	deckStop = 0x1a
 
 	addrTV        = 0x0
+	addrAudio     = 0x5
 	addrBroadcast = 0xf
 
 	abortUnrecognized = 0x00
@@ -151,7 +155,14 @@ type State struct {
 	// Remote is "waking" from the TV coming on until it forwards its remote to
 	// PiCouch, then "ready"; empty otherwise.
 	Remote string `json:"remote,omitempty"`
+	// Volume (0-100) and Muted, as the soundbar reports them; Volume is
+	// absent until it has said.
+	Volume *int `json:"volume,omitempty"`
+	Muted  bool `json:"muted,omitempty"`
 }
+
+// Volume keys: User Control codes, sent to the soundbar if there is one.
+var volumeCodes = map[string]byte{"volumeup": 0x41, "volumedown": 0x42, "mute": 0x43}
 
 type Controller struct {
 	opts Options
@@ -184,7 +195,12 @@ type Controller struct {
 	stirred  time.Time // until when the bus is busy with the TV waking
 	asleepAt time.Time // when the TV went to standby
 
-	remote      string // see State.Remote
+	remote string // see State.Remote
+
+	// audio: a soundbar (Audio System) is on the bus. volume is -1 until it reports.
+	audio       bool
+	volume      int
+	muted       bool
 	remoteTimer *time.Timer
 	// probing: at start-up PiCouch asked who is on screen; if nobody answers
 	// by probeUntil while the TV is on, the answer is probably PiCouch itself.
@@ -218,7 +234,7 @@ func New(opts Options) *Controller {
 	if opts.TVOff == nil {
 		opts.TVOff = func() {}
 	}
-	return &Controller{opts: opts, pa: 0xffff, tv: "unknown"}
+	return &Controller{opts: opts, pa: 0xffff, tv: "unknown", volume: -1}
 }
 
 // Run talks to the adapter until ctx is done, reopening it after errors.
@@ -371,7 +387,27 @@ func (c *Controller) handle(m []byte) {
 		}
 		c.mu.Unlock()
 	}
+	if from == addrAudio {
+		c.mu.Lock()
+		first := !c.audio
+		c.audio = true
+		c.mu.Unlock()
+		if first && op != opReportAudioStatus {
+			_ = c.send(addrAudio, opGiveAudioStatus)
+		}
+	}
 	switch op {
+	case opReportAudioStatus:
+		if len(args) > 0 {
+			c.mu.Lock()
+			c.muted = args[0]&0x80 != 0
+			c.volume = int(args[0] & 0x7f)
+			if c.volume > 100 {
+				c.volume = -1 // 0x7f: unknown
+			}
+			c.publishLocked()
+			c.mu.Unlock()
+		}
 	case opUserControlPressed:
 		c.remoteReady()
 		if len(args) > 0 {
@@ -686,6 +722,35 @@ func (c *Controller) send(to byte, op byte, args ...byte) error {
 	return b.Transmit(append([]byte{to, op}, args...))
 }
 
+// Volume presses "volumeup", "volumedown" or "mute" on the soundbar, or on
+// the TV when there is no soundbar.
+func (c *Controller) Volume(key string) error {
+	code, ok := volumeCodes[key]
+	if !ok {
+		return fmt.Errorf("cec: unknown volume key %q", key)
+	}
+	c.mu.Lock()
+	to := byte(addrTV)
+	if c.audio {
+		to = addrAudio
+	}
+	c.mu.Unlock()
+	err := c.send(to, opUserControlPressed, code)
+	if err != nil && to == addrAudio {
+		to = addrTV
+		err = c.send(to, opUserControlPressed, code)
+	}
+	if err != nil {
+		return err
+	}
+	_ = c.send(to, opUserControlRelease)
+	if to == addrAudio {
+		// Most soundbars report on their own; ask in case this one doesn't.
+		_ = c.send(addrAudio, opGiveAudioStatus)
+	}
+	return nil
+}
+
 // PowerOn turns the TV on and switches it to PiCouch (One Touch Play).
 func (c *Controller) PowerOn() error {
 	if err := c.sendWake(); err != nil {
@@ -749,7 +814,11 @@ func (c *Controller) State() State {
 }
 
 func (c *Controller) stateLocked() State {
-	st := State{Available: c.b != nil, TV: c.tv, Active: c.active, Remote: c.remote}
+	st := State{Available: c.b != nil, TV: c.tv, Active: c.active, Remote: c.remote, Muted: c.muted}
+	if c.volume >= 0 {
+		v := c.volume
+		st.Volume = &v
+	}
 	if c.b != nil {
 		st.Adapter = c.b.Adapter()
 		if c.pa != 0xffff {

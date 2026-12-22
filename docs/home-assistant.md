@@ -32,16 +32,18 @@ changes later, discovery updates it automatically.
 
 | Entity | What it does |
 | --- | --- |
-| `media_player.<name>` | **State:** `off` (TV in standby), `idle` (home screen), `playing` / `paused` / `buffering`, or `on` (YouTube). Shows title, series, season, episode, position and artwork. Play, pause, stop, seek, next/previous while something plays. **Source:** PiCouch or YouTube. **Turn on/off** powers the TV via HDMI-CEC. The active profile is in the `profile` attribute. |
+| `media_player.<name>` | **State:** `off` (TV in standby), `idle` (home screen), `playing` / `paused` / `buffering`, or `on` (YouTube). Shows title, series, season, episode, position and artwork. Play, pause, stop, seek, next/previous while something plays. **Source:** PiCouch or YouTube. **Turn on/off** powers the TV via HDMI-CEC. **Volume** up/down and mute go to the soundbar (or the TV) over HDMI-CEC; the level shows when the soundbar reports it. The active profile is in the `profile` attribute. |
 | `remote.<name>` | `remote.send_command` with the keys below. Activities: PiCouch, YouTube. Turn on/off powers the TV. |
 
 Keys for `remote.send_command`: `up`, `down`, `left`, `right`, `select` (or `ok`),
-`back`, `home`, `menu`, `playpause`, `next`, `previous`, `stop`, `power`. Keys go to
-whatever is on screen: the PiCouch UI, the player or YouTube. `power` logs off:
-it stops playback and goes back to "Who's watching?" (the TV stays on).
+`back`, `home`, `menu`, `playpause`, `next`, `previous`, `stop`, `power`,
+`volumeup`, `volumedown`, `mute`. Keys go to whatever is on screen: the PiCouch UI,
+the player or YouTube. `power` logs off: it stops playback and goes back to
+"Who's watching?" (the TV stays on). The volume keys go to the soundbar, or to the
+TV when there is no soundbar.
 
-TV power, and the turn on/off features, only appear when PiCouch has an HDMI-CEC
-connection to the TV.
+TV power and volume, and the turn on/off features, only appear when PiCouch has an
+HDMI-CEC connection to the TV.
 
 ## Examples
 
@@ -103,7 +105,10 @@ The integration comes with a remote card, loaded on every dashboard
 automatically. It works like the Apple TV remote:
 
 - a big touchpad: swipe to move (a long swipe moves several times), tap to select
-- Back, Home and Play/Pause buttons below, and TV power in the corner
+- on a computer, a d-pad with OK in the middle instead; once you click the card,
+  the arrow keys, Enter, Backspace/Esc (Back) and Space (Play/Pause) work too
+- Back, Home and Play/Pause buttons, volume down / mute / up (with the soundbar's
+  level), and TV power in the corner
 - what's playing along the top
 
 In the Home Assistant app on a phone, swipes and taps vibrate lightly.
@@ -119,7 +124,8 @@ cards:
 ```
 
 `media_player` is optional; by default the card uses the media player with the
-same name as the remote.
+same name as the remote. The card picks touchpad or d-pad by whether the device
+has a mouse; add `mode: touchpad` or `mode: buttons` to choose.
 
 Replace `picouch` with your entity names; you can see them on the device page.
 

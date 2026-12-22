@@ -146,6 +146,10 @@ and is the adapter's only follower, so don't run `cec-client`/libCEC alongside i
   key, or 2s after it is on). At start-up PiCouch sends
   `<Request Active Source>`; if nobody answers within 3s while the TV is on, it
   assumes the TV is showing it.
+- The keys `volumeup`, `volumedown` and `mute` (`POST /api/input`) are User Control
+  presses sent to the Audio System (logical address 5) once it has spoken on the bus,
+  otherwise to the TV. PiCouch then asks `<Give Audio Status>`; the soundbar's
+  `<Report Audio Status>` sets `volume` (0-100) and `muted` in `GET /api/cec`.
 - `GET /api/cec` shows the adapter, physical address, TV power (`on`, `standby` or
   `unknown`), whether the TV is showing PiCouch, and `remote` (`waking`/`ready`)
   after a wake. `POST /api/tv/power {"on": true}`

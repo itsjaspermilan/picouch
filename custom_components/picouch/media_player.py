@@ -84,8 +84,24 @@ class PiCouchMediaPlayer(PiCouchEntity, MediaPlayerEntity):
         if self._playing:
             features |= TRANSPORT
         if self.coordinator.data.tv.get("available"):
-            features |= MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_OFF
+            features |= (
+                MediaPlayerEntityFeature.TURN_ON
+                | MediaPlayerEntityFeature.TURN_OFF
+                | MediaPlayerEntityFeature.VOLUME_STEP
+                | MediaPlayerEntityFeature.VOLUME_MUTE
+            )
         return features
+
+    @property
+    def volume_level(self) -> float | None:
+        # Only known when a soundbar reports it over HDMI-CEC.
+        volume = self.coordinator.data.tv.get("volume")
+        return volume / 100 if volume is not None else None
+
+    @property
+    def is_volume_muted(self) -> bool | None:
+        tv = self.coordinator.data.tv
+        return bool(tv.get("muted")) if tv.get("volume") is not None else None
 
     @property
     def source(self) -> str | None:
@@ -180,6 +196,17 @@ class PiCouchMediaPlayer(PiCouchEntity, MediaPlayerEntity):
     async def async_turn_off(self) -> None:
         await _call(self.coordinator.client.tv_power(False))
         await self.coordinator.async_request_refresh()
+
+    async def async_volume_up(self) -> None:
+        await _call(self.coordinator.client.key("volumeup"))
+
+    async def async_volume_down(self) -> None:
+        await _call(self.coordinator.client.key("volumedown"))
+
+    async def async_mute_volume(self, mute: bool) -> None:
+        # HDMI-CEC only toggles mute.
+        if self.is_volume_muted != mute:
+            await _call(self.coordinator.client.key("mute"))
 
     async def async_select_source(self, source: str) -> None:
         app = SOURCE_TO_APP.get(source)

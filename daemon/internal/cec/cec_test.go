@@ -364,3 +364,31 @@ func TestLeavesTheInputAloneIfItWasNotShowingUs(t *testing.T) {
 		t.Errorf("announced active source: %v", r.bus.sentHex())
 	}
 }
+
+func TestVolumeGoesToTheSoundbar(t *testing.T) {
+	r := newRig(t)
+	// No soundbar yet: the TV gets the keys.
+	if err := r.c.Volume("volumeup"); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually(t, "TV volume key", func() bool { return count(r.bus.sentHex(), "404441") == 1 })
+
+	r.recv(0x5f, 0x84, 0x20, 0x00, 0x05) // the soundbar announces itself
+	r.eventually(t, "audio status query", func() bool { return count(r.bus.sentHex(), "4571") == 1 })
+	if err := r.c.Volume("mute"); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually(t, "soundbar mute key", func() bool {
+		return count(r.bus.sentHex(), "454443") == 1 && count(r.bus.sentHex(), "4545") == 1
+	})
+	if st := r.c.State(); st.Volume != nil {
+		t.Errorf("volume before the soundbar said: %d", *st.Volume)
+	}
+	r.recv(0x54, opReportAudioStatus, 0x80|21)
+	if st := r.c.State(); st.Volume == nil || *st.Volume != 21 || !st.Muted {
+		t.Errorf("after audio status: %+v", st)
+	}
+	if err := r.c.Volume("louder"); err == nil {
+		t.Error("unknown volume key was accepted")
+	}
+}
