@@ -85,10 +85,17 @@ const (
 	// Presses closer together than this are the TV repeating a held button.
 	repeatGap = 600 * time.Millisecond
 
-	pollEvery   = time.Minute
-	wakeRetries = 2
-	retryEvery  = 30 * time.Second
+	pollEvery = time.Minute
+	// While the TV sleeps, ask often: it says nothing when it wakes, and the
+	// remote only reaches us once we claim its input again.
+	standbyPollEvery = 2 * time.Second
+	wakeRetries      = 2
+	retryEvery       = 30 * time.Second
 )
+
+// probeWait is how long PiCouch waits for an answer to its start-up "who is on
+// screen?" before assuming it is itself. A variable so tests can shorten it.
+var probeWait = 3 * time.Second
 
 // bus is a CEC adapter; tests replace it.
 type bus interface {
@@ -149,6 +156,15 @@ type Controller struct {
 	// they are still going into standby. waking counts the retries left.
 	waking    int
 	wakeCheck time.Time
+
+	// resume: PiCouch was on screen when the TV went to standby, so it takes the
+	// input back when the TV wakes. pollSoon asks the TV's power right away.
+	resume   bool
+	pollSoon bool
+	// probing: at start-up PiCouch asked who is on screen; if nobody answers
+	// by probeUntil while the TV is on, the answer is probably PiCouch itself.
+	probing    bool
+	probeUntil time.Time
 }
 
 var ErrUnavailable = errors.New("cec: no HDMI-CEC adapter")
@@ -225,8 +241,10 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 	c.b = b
 	c.pa = b.PhysAddr()
 	c.publishLocked()
+	c.probing, c.probeUntil = true, time.Now().Add(probeWait)
 	c.mu.Unlock()
 	c.queryTV()
+	_ = c.send(addrBroadcast, opRequestActive)
 	nextPoll := time.Now().Add(pollEvery)
 	for ctx.Err() == nil {
 		m, err := b.Receive(1000)
@@ -248,6 +266,19 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 			c.queryTV()
 		}
 		c.mu.Lock()
+		assume := c.probing && time.Now().After(c.probeUntil)
+		if assume {
+			c.probing = false
+			assume = c.tv == "on" && !c.active
+		}
+		c.mu.Unlock()
+		if assume {
+			// Nobody else claimed the screen, so after a restart PiCouch is
+			// most likely what the TV shows; remember it for the next wake.
+			yes := true
+			c.setTV("on", &yes)
+		}
+		c.mu.Lock()
 		if pa := b.PhysAddr(); pa != c.pa {
 			// Plugged into another input or the TV came back: the address changed.
 			c.pa = pa
@@ -255,8 +286,16 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 			c.publishLocked()
 		}
 		c.mu.Unlock()
-		if time.Now().After(nextPoll) {
-			nextPoll = time.Now().Add(pollEvery)
+		c.mu.Lock()
+		every := pollEvery
+		if c.tv == "standby" {
+			every = standbyPollEvery
+		}
+		soon := c.pollSoon
+		c.pollSoon = false
+		c.mu.Unlock()
+		if soon || time.Now().After(nextPoll) || time.Until(nextPoll) > every {
+			nextPoll = time.Now().Add(every)
 			c.queryTV()
 		}
 	}
@@ -279,6 +318,15 @@ func (c *Controller) handle(m []byte) {
 		return
 	}
 	from, to, op, args := m[0]>>4, m[0]&0xf, m[1], m[2:]
+	// Anything on the bus while the TV sleeps (its soundbar coming on, say) may
+	// mean it is waking: check now rather than at the next poll.
+	if op != opStandby && op != opReportPowerStatus {
+		c.mu.Lock()
+		if c.tv == "standby" {
+			c.pollSoon = true
+		}
+		c.mu.Unlock()
+	}
 	switch op {
 	case opUserControlPressed:
 		if len(args) > 0 {
@@ -311,6 +359,9 @@ func (c *Controller) handle(m []byte) {
 		}
 	case opActiveSource, opRoutingInformation:
 		if len(args) >= 2 {
+			c.mu.Lock()
+			c.probing = false
+			c.mu.Unlock()
 			ours := c.isOurs(args)
 			c.setTV("on", &ours)
 		}
@@ -322,6 +373,9 @@ func (c *Controller) handle(m []byte) {
 	case opStandby:
 		c.mu.Lock()
 		c.waking, c.wakeCheck = 0, time.Time{}
+		if c.tv != "standby" {
+			c.resume = c.active
+		}
 		c.mu.Unlock()
 		no := false
 		c.setTV("standby", &no)
@@ -367,7 +421,16 @@ func (c *Controller) isOurs(pa []byte) bool {
 
 func (c *Controller) setTV(tv string, active *bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	// Waking up on our input: claim it straight away, or the TV keeps the
+	// remote to itself until it has rescanned every device (10+ seconds).
+	reclaim := tv == "on" && c.tv == "standby" && c.resume && active == nil
+	if tv == "on" {
+		c.resume = false
+	}
+	if reclaim {
+		yes := true
+		active = &yes
+	}
 	changed := c.tv != tv
 	c.tv = tv
 	if active != nil && *active != c.active {
@@ -376,6 +439,10 @@ func (c *Controller) setTV(tv string, active *bool) {
 	}
 	if changed {
 		c.publishLocked()
+	}
+	c.mu.Unlock()
+	if reclaim {
+		c.announce()
 	}
 }
 
@@ -557,6 +624,9 @@ func (c *Controller) sendWake() error {
 func (c *Controller) Standby() error {
 	c.mu.Lock()
 	c.waking, c.wakeCheck = 0, time.Time{}
+	if c.tv != "standby" {
+		c.resume = c.active
+	}
 	c.mu.Unlock()
 	if err := c.send(addrTV, opStandby); err != nil {
 		return err

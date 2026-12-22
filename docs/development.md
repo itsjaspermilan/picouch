@@ -127,6 +127,12 @@ and is the adapter's only follower, so don't run `cec-client`/libCEC alongside i
   (One Touch Play), so playing from a phone or Home Assistant turns the TV on.
 - When the TV goes to standby (or PiCouch turns it off), playback stops with its
   position saved, YouTube hides and PiCouch logs off to "Who's watching?".
+- If the TV was showing PiCouch when it went to standby, PiCouch asks the TV's power
+  every 2s (and whenever anything else on the bus stirs) and sends `<Active Source>`
+  as soon as it is on again. Otherwise TVs like Samsung's keep the remote to themselves
+  until they've rescanned every device (10+ seconds). At start-up PiCouch sends
+  `<Request Active Source>`; if nobody answers within 3s while the TV is on, it
+  assumes the TV is showing it.
 - `GET /api/cec` shows the adapter, physical address, TV power (`on`, `standby` or
   `unknown`) and whether the TV is showing PiCouch. `POST /api/tv/power {"on": true}`
   turns the TV on (and over to PiCouch); `false` turns it off.

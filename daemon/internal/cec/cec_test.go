@@ -141,7 +141,7 @@ func TestAnswersTheTV(t *testing.T) {
 	r.recv(0x04, opMenuRequest, 0x02)
 	r.recv(0x04, 0x1a, 0x01) // Give Deck Status: not supported
 	r.recv(0x0f, 0x1a, 0x01) // broadcasts are never aborted
-	sent := r.bus.sentHex()[1:]
+	sent := r.bus.sentHex()[2:] // after the start-up power query and "who is on screen?"
 	want := []string{"409000", "408e00", "40001a00"}
 	if !slices.Equal(sent, want) {
 		t.Errorf("sent %v, want %v", sent, want)
@@ -270,5 +270,73 @@ func TestPowerButtonAndStandbyLogOff(t *testing.T) {
 	defer r.mu.Unlock()
 	if r.offs != 1 {
 		t.Errorf("TVOff called %d times after Standby", r.offs)
+	}
+}
+
+func count(list []string, s string) int {
+	n := 0
+	for _, x := range list {
+		if x == s {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTakesItsInputBackWhenTheTVWakes(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x0f, opSetStreamPath, 0x11, 0x00) // watching PiCouch
+	r.recv(0x0f, opStandby)
+	polls := count(r.bus.sentHex(), "408f")
+	// The TV says nothing when it wakes; its soundbar coming on prompts a check.
+	r.recv(0x5f, 0x72, 0x01)
+	r.eventually(t, "power query", func() bool { return count(r.bus.sentHex(), "408f") > polls })
+	r.recv(0x04, opReportPowerStatus, 0x00)
+	if st := r.c.State(); !st.Active || st.TV != "on" {
+		t.Errorf("after waking: %+v", st)
+	}
+	if n := count(r.bus.sentHex(), "4f821100"); n != 2 {
+		t.Errorf("announced active source %d times, want 2 (stream path, wake): %v", n, r.bus.sentHex())
+	}
+}
+
+func TestAssumesItIsOnScreenAfterARestart(t *testing.T) {
+	defer func(d time.Duration) { probeWait = d }(probeWait)
+	probeWait = 50 * time.Millisecond
+	r := newRig(t)
+	r.eventually(t, "who is on screen?", func() bool { return slices.Contains(r.bus.sentHex(), "4f85") })
+	r.recv(0x04, opReportPowerStatus, 0x00) // TV on; nobody else answers
+	r.eventually(t, "active", func() bool { return r.c.State().Active })
+	// …so the next wake takes the input back.
+	r.recv(0x0f, opStandby)
+	r.recv(0x04, opReportPowerStatus, 0x00)
+	if n := count(r.bus.sentHex(), "4f821100"); n != 1 {
+		t.Errorf("announced active source %d times, want 1 (wake): %v", n, r.bus.sentHex())
+	}
+}
+
+func TestBelievesAnotherSourceThatAnswersAtStartup(t *testing.T) {
+	defer func(d time.Duration) { probeWait = d }(probeWait)
+	probeWait = 50 * time.Millisecond
+	r := newRig(t)
+	r.recv(0x04, opReportPowerStatus, 0x00)
+	r.recv(0x8f, opActiveSource, 0x20, 0x00) // another device is on screen
+	time.Sleep(100 * time.Millisecond)
+	r.recv(0x0f) // let the loop run past the probe deadline
+	if st := r.c.State(); st.Active {
+		t.Errorf("claimed the input: %+v", st)
+	}
+}
+
+func TestLeavesTheInputAloneIfItWasNotShowingUs(t *testing.T) {
+	r := newRig(t)
+	r.recv(0x0f, opSetStreamPath, 0x20, 0x00) // another input
+	r.recv(0x0f, opStandby)
+	r.recv(0x04, opReportPowerStatus, 0x00)
+	if st := r.c.State(); st.Active {
+		t.Errorf("claimed the input: %+v", st)
+	}
+	if slices.Contains(r.bus.sentHex(), "4f821100") {
+		t.Errorf("announced active source: %v", r.bus.sentHex())
 	}
 }
