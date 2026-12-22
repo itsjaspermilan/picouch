@@ -211,6 +211,13 @@ export interface Item {
   favorite: boolean
   progress?: number
   position?: number
+  /** Music: the performing artist, album and place on the album. */
+  artist?: string
+  artistId?: string
+  album?: string
+  albumId?: string
+  track?: number
+  disc?: number
   images: Images
 }
 
@@ -241,7 +248,7 @@ export interface Page {
   total: number
 }
 
-export type BrowseKind = 'movies' | 'shows'
+export type BrowseKind = 'movies' | 'shows' | 'albums' | 'artists'
 export type BrowseSort = 'added' | 'name' | 'year' | 'rating' | 'recent'
 
 export interface BrowseOptions {
@@ -318,6 +325,49 @@ export const playback = {
   play: (id: string, fromStart = false) => request<void>('POST', '/api/player/play', { id, fromStart }),
   stop: () => request<void>('POST', '/api/player/stop'),
   key: (key: string) => request<void>('POST', '/api/player/key', { key }),
+}
+
+export interface MusicState {
+  state: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
+  itemId?: string
+  title?: string
+  artist?: string
+  album?: string
+  albumId?: string
+  image?: string
+  position: number
+  duration: number
+  /** Place in the queue (0-based) and its length. */
+  index: number
+  count: number
+  /** Changes whenever a new queue starts. */
+  queueId: number
+  error?: string
+}
+
+export interface Track {
+  id: string
+  name: string
+  artist?: string
+  album?: string
+  albumId?: string
+  image?: string
+  duration: number
+}
+
+export type MusicCommand = 'play' | 'pause' | 'playpause' | 'next' | 'previous' | 'stop'
+
+export const music = {
+  state: () => request<MusicState>('GET', '/api/music'),
+  queue: () => request<MusicState & { tracks: Track[] }>('GET', '/api/music/queue'),
+  /** Plays an album, artist, playlist or song (its album, from that song); no id with shuffle plays everything. */
+  play: (opts: { id?: string; startId?: string; shuffle?: boolean }) =>
+    request<void>('POST', '/api/music/play', { id: opts.id ?? '', startId: opts.startId ?? '', shuffle: !!opts.shuffle }),
+  command: (command: MusicCommand) => request<void>('POST', '/api/music/command', { command }),
+  seek: (position: number) => request<void>('POST', '/api/music/command', { command: 'seek', position }),
+  playIndex: (index: number) => request<void>('POST', '/api/music/command', { command: 'index', index }),
+  albumTracks: cached<[string], Item[]>((id) => `/api/music/albums/${id}/tracks`),
+  artistAlbums: cached<[string], Item[]>((id) => `/api/music/artists/${id}/albums`),
 }
 
 /** Sized artwork URL; widths are in design pixels (1920-wide canvas). */

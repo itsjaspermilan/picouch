@@ -57,6 +57,9 @@ func (s *Server) Key(key string) bool {
 	switch {
 	case s.Player != nil && s.Player.Active():
 		s.Player.Key(key)
+	case musicKeys[key] && s.musicActive() && (s.YouTube == nil || !s.YouTube.Visible()):
+		// Music plays behind the shell: media keys control it, the rest move around.
+		s.Music.Key(key)
 	case s.YouTube != nil && s.YouTube.Visible():
 		// Home always comes back to PiCouch; everything else belongs to YouTube.
 		if key == "home" {
@@ -76,6 +79,7 @@ func (s *Server) LogOff() {
 	if s.Player != nil && s.Player.Active() {
 		s.Player.Stop()
 	}
+	s.stopMusic()
 	if s.YouTube != nil {
 		s.YouTube.Hide()
 	}

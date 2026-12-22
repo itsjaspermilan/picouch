@@ -27,11 +27,16 @@ func (f *fakePlayer) Play(id string, fromStart bool) error {
 	f.played = append(f.played, id)
 	return nil
 }
-func (f *fakePlayer) Stop()               { f.cmds = append(f.cmds, "stop") }
-func (f *fakePlayer) Key(key string)      { f.keys = append(f.keys, key) }
-func (f *fakePlayer) State() player.State { return player.State{State: "playing"} }
-func (f *fakePlayer) Active() bool        { return f.active }
-func (f *fakePlayer) ApplySettings()      { f.cmds = append(f.cmds, "settings") }
+func (f *fakePlayer) Stop()          { f.cmds = append(f.cmds, "stop") }
+func (f *fakePlayer) Key(key string) { f.keys = append(f.keys, key) }
+func (f *fakePlayer) State() player.State {
+	if f.active {
+		return player.State{State: "playing"}
+	}
+	return player.State{State: "idle"}
+}
+func (f *fakePlayer) Active() bool   { return f.active }
+func (f *fakePlayer) ApplySettings() { f.cmds = append(f.cmds, "settings") }
 
 func TestRemoteDrivesThePlayerWhileItIsActive(t *testing.T) {
 	store, err := config.Open(filepath.Join(t.TempDir(), "state.json"))
@@ -107,5 +112,66 @@ func TestVolumeLevelingSetting(t *testing.T) {
 	}
 	if api.call("PUT", "/api/settings", `{"subtitleSize":"large"}`, &got); got.SubtitleSize != "large" || api.srv.SubtitleSize() != "large" {
 		t.Errorf("subtitle size not saved: %+v", got)
+	}
+}
+
+type fakeMusic struct {
+	active bool
+	keys   []string
+	cmds   []string
+}
+
+func (f *fakeMusic) Play(req player.MusicRequest) error { f.active = true; return nil }
+func (f *fakeMusic) Stop()                              { f.active = false; f.cmds = append(f.cmds, "stop") }
+func (f *fakeMusic) Key(key string)                     { f.keys = append(f.keys, key) }
+func (f *fakeMusic) Pause()                             { f.cmds = append(f.cmds, "pause") }
+func (f *fakeMusic) Resume()                            { f.cmds = append(f.cmds, "play") }
+func (f *fakeMusic) Seek(position float64)              { f.cmds = append(f.cmds, fmt.Sprint("seek ", position)) }
+func (f *fakeMusic) PlayIndex(i int)                    { f.cmds = append(f.cmds, fmt.Sprint("index ", i)) }
+func (f *fakeMusic) Queue() []player.Track              { return nil }
+func (f *fakeMusic) Active() bool                       { return f.active }
+func (f *fakeMusic) ApplySettings()                     {}
+func (f *fakeMusic) State() player.MusicState {
+	if f.active {
+		return player.MusicState{State: "playing", Type: "Audio"}
+	}
+	return player.MusicState{State: "idle"}
+}
+
+func TestMusicTakesMediaKeysAndMakesWayForVideo(t *testing.T) {
+	store, err := config.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := events.NewHub()
+	shell, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+	fp, fm := &fakePlayer{}, &fakeMusic{}
+	s := New(Options{UI: fstest.MapFS{}, Store: store, Hub: hub, Player: fp, Music: fm})
+	api := &testAPI{t: t, h: s.Handler(), store: store}
+
+	if code := api.call("POST", "/api/music/play", `{"id":"`+jasperID+`"}`, nil); code != 202 || !fm.active {
+		t.Fatalf("music play: %d", code)
+	}
+	var state struct{ App string }
+	if api.call("GET", "/api/state", "", &state); state.App != "music" {
+		t.Errorf("app = %q while music plays", state.App)
+	}
+
+	// Media keys control the music; the arrows keep moving around the shell.
+	api.call("POST", "/api/input", `{"key":"next"}`, nil)
+	api.call("POST", "/api/input", `{"key":"down"}`, nil)
+	if ev := <-shell; ev.Key != "down" || len(fm.keys) != 1 || fm.keys[0] != "next" {
+		t.Errorf("shell got %+v, music got %v", ev, fm.keys)
+	}
+	// Home Assistant's transport controls reach the music too.
+	if code := api.call("POST", "/api/player/command", `{"command":"pause"}`, nil); code != 204 || fm.cmds[len(fm.cmds)-1] != "pause" {
+		t.Errorf("pause: %d %v", code, fm.cmds)
+	}
+
+	// A video takes over.
+	api.call("POST", "/api/player/play", `{"id":"`+jasperID+`"}`, nil)
+	if fm.active || len(fp.played) != 1 {
+		t.Errorf("video didn't replace the music: music active %v, played %v", fm.active, fp.played)
 	}
 }

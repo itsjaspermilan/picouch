@@ -41,6 +41,14 @@ type Item struct {
 	ParentLogoImageTag      string                              `json:"ParentLogoImageTag"`
 	ParentThumbItemID       string                              `json:"ParentThumbItemId"`
 	ParentThumbImageTag     string                              `json:"ParentThumbImageTag"`
+	Album                   string                              `json:"Album"`
+	AlbumID                 string                              `json:"AlbumId"`
+	AlbumArtist             string                              `json:"AlbumArtist"`
+	AlbumPrimaryImageTag    string                              `json:"AlbumPrimaryImageTag"`
+	Artists                 []string                            `json:"Artists"`
+	ArtistItems             []NameID                            `json:"ArtistItems"`
+	AlbumArtists            []NameID                            `json:"AlbumArtists"`
+	NormalizationGain       *float64                            `json:"NormalizationGain"`
 	UserData                *UserData                           `json:"UserData"`
 	People                  []Person                            `json:"People"`
 	Studios                 []NameID                            `json:"Studios"`
@@ -173,16 +181,19 @@ func (c *Client) Latest(ctx context.Context, userID, parentID string, limit int)
 
 // ItemQuery filters a recursive item listing.
 type ItemQuery struct {
-	Types      string // e.g. "Movie" or "Series"
-	ParentID   string
-	SearchTerm string
-	Genre      string
-	PersonID   string
-	SortBy     string
-	SortOrder  string
-	Start      int
-	Limit      int
-	Filters    string // e.g. "IsUnplayed"
+	Types         string // e.g. "Movie" or "Series"
+	ParentID      string
+	SearchTerm    string
+	Genre         string
+	PersonID      string
+	SortBy        string
+	SortOrder     string
+	Start         int
+	Limit         int
+	Filters       string // e.g. "IsUnplayed"
+	ArtistID      string // tracks or albums the artist appears on
+	AlbumArtistID string // albums (or their tracks) credited to the artist
+	IDs           string // comma-separated item IDs
 }
 
 func (c *Client) Items(ctx context.Context, userID string, iq ItemQuery) (*ItemsPage, error) {
@@ -207,6 +218,15 @@ func (c *Client) Items(ctx context.Context, userID string, iq ItemQuery) (*Items
 	}
 	if iq.Filters != "" {
 		q.Set("filters", iq.Filters)
+	}
+	if iq.ArtistID != "" {
+		q.Set("artistIds", iq.ArtistID)
+	}
+	if iq.AlbumArtistID != "" {
+		q.Set("albumArtistIds", iq.AlbumArtistID)
+	}
+	if iq.IDs != "" {
+		q.Set("ids", iq.IDs)
 	}
 	if iq.Start > 0 {
 		q.Set("startIndex", strconv.Itoa(iq.Start))
@@ -333,4 +353,21 @@ func (c *Client) Similar(ctx context.Context, userID, itemID string, limit int) 
 	var page ItemsPage
 	err := c.get(ctx, "/Items/"+url.PathEscape(itemID)+"/Similar", q, &page)
 	return page.Items, err
+}
+
+// AlbumArtists lists the artists that have albums of their own (not every guest).
+func (c *Client) AlbumArtists(ctx context.Context, userID string, iq ItemQuery) (*ItemsPage, error) {
+	q := listQuery(userID, iq.Limit)
+	if iq.SortBy != "" {
+		q.Set("sortBy", iq.SortBy)
+		q.Set("sortOrder", iq.SortOrder)
+	}
+	if iq.Start > 0 {
+		q.Set("startIndex", strconv.Itoa(iq.Start))
+	}
+	var page ItemsPage
+	if err := c.get(ctx, "/Artists/AlbumArtists", q, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
 }

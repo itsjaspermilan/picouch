@@ -19,6 +19,7 @@
     { id: 'home', label: 'Home' },
     { id: 'movies', label: 'Movies' },
     { id: 'shows', label: 'Shows' },
+    { id: 'music', label: 'Music' },
     { id: 'live', label: 'Live TV' },
     { id: 'youtube', label: 'YouTube' },
     { id: 'discover', label: 'Discover' },
@@ -94,6 +95,8 @@
             <LibraryGrid kind="movies" />
           {:else if tab.id === 'shows'}
             <LibraryGrid kind="shows" />
+          {:else if tab.id === 'music'}
+            <LibraryGrid kind="music" />
           {:else if tab.id === 'discover'}
             <DiscoverFeed />
           {:else if tab.id === 'search'}

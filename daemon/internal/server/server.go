@@ -27,6 +27,8 @@ type Options struct {
 	AllowRemote bool
 	// Player plays video; nil disables playback.
 	Player Player
+	// Music plays music behind the shell; nil disables it.
+	Music Music
 	// YouTube runs the YouTube app; nil disables it.
 	YouTube YouTube
 	// CEC controls the TV over HDMI; nil disables it.
@@ -109,6 +111,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/player/stop", s.playerStop)
 	mux.HandleFunc("POST /api/player/key", s.playerKey)
 	mux.HandleFunc("POST /api/player/command", s.playerCommand)
+
+	mux.HandleFunc("GET /api/music", s.musicState)
+	mux.HandleFunc("GET /api/music/queue", s.musicQueue)
+	mux.HandleFunc("POST /api/music/play", s.musicPlay)
+	mux.HandleFunc("POST /api/music/command", s.musicCommand)
+	mux.HandleFunc("GET /api/music/albums/{id}/tracks", s.albumTracks)
+	mux.HandleFunc("GET /api/music/artists/{id}/albums", s.artistAlbums)
 
 	mux.HandleFunc("GET /api/state", s.deviceState)
 	mux.HandleFunc("POST /api/app", s.switchApp)

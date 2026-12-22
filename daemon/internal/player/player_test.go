@@ -115,6 +115,8 @@ type fakeMPV struct {
 	cmds   [][]any
 	events chan mpv.Event
 	done   chan struct{}
+	// nextEntry, when set, numbers loaded files from here on (default: always 7).
+	nextEntry int64
 }
 
 func newFakeMPV() *fakeMPV {
@@ -127,6 +129,12 @@ func (f *fakeMPV) Command(_ context.Context, args ...any) (json.RawMessage, erro
 	f.mu.Unlock()
 	switch args[0] {
 	case "loadfile":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.nextEntry != 0 {
+			f.nextEntry++
+			return json.RawMessage(fmt.Sprintf(`{"playlist_entry_id":%d}`, f.nextEntry-1)), nil
+		}
 		return json.RawMessage(`{"playlist_entry_id":7}`), nil
 	case "get_property":
 		f.mu.Lock()

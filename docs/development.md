@@ -92,6 +92,21 @@ on `localhost:8099`; the VM forwards that port.
   don't run. While something moves (the bar fading, a panel sliding in, the play/pause
   badge in the middle of the screen), `redraw` asks for another frame every 33 ms
   (`daemon/internal/player/anim.go`); otherwise it redraws on the 250 ms tick.
+- Music (`daemon/internal/player/music.go`) runs in a second, windowless mpv
+  (`mpv-music.sock`; with debug on, its log is `~/.local/state/picouch/mpv-music.log`), so
+  the shell stays on screen and keeps the arrow keys. The whole queue is loaded into mpv's
+  playlist, so songs play gaplessly. Each song is reported to Jellyfin on its own, and
+  "Even out volume" applies the song's Jellyfin `NormalizationGain` as mpv's `volume-gain`.
+  While music plays and no video or YouTube is showing, the remote's play/pause, next,
+  previous and stop keys go to the music, and HA's transport controls fall back to it.
+  Starting a video or YouTube stops the music, and starting music stops the video.
+- Music API: `GET /api/music` (state) and `/api/music/queue` (state plus tracks);
+  `POST /api/music/play` with `{"id":…, "startId":…, "shuffle":bool}`, where `id` is an
+  album, artist, playlist or song (a song plays its album from there), or empty with
+  shuffle for everything; `POST /api/music/command` with `{"command":"play"|"pause"|
+  "playpause"|"next"|"previous"|"stop"|"seek"|"index", "position":s, "index":n}`;
+  `GET /api/music/albums/{id}/tracks` and `/api/music/artists/{id}/albums`. Events are
+  type `music`. In the shell, the menu key opens Now Playing while music plays.
 - In the shell, `ui/src/lib/motion.ts` has `cascade` (items that arrive after a row or
   grid is on screen rise in one after another) and the press squeeze on OK. Both use the
   `translate`/`scale` properties so they don't fight focus transforms, and both respect

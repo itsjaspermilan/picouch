@@ -1,7 +1,7 @@
 <script lang="ts">
   import { img, prefetchItem, type Item } from '../lib/api'
   import { focusable } from '../lib/focus'
-  import { cardSubtitle, cardTitle, remaining } from '../lib/format'
+  import { cardSubtitle, cardTitle, isMusic, remaining } from '../lib/format'
 
   let {
     item,
@@ -29,6 +29,10 @@
     prefetch?: boolean
   } = $props()
 
+  /** Albums and songs have square covers; artists get a round portrait. */
+  const shape = $derived(
+    variant === 'poster' && isMusic(item) ? (item.type === 'MusicArtist' ? 'round' : 'square') : variant,
+  )
   const width = $derived(widthProp ?? (variant === 'poster' ? 232 : 416))
   const src = $derived(
     variant === 'poster'
@@ -40,7 +44,7 @@
 </script>
 
 <button
-  class={['card', variant]}
+  class={['card', shape]}
   data-id={item.id}
   style:--w="{width}px"
   {@attach focusable({ onSelect: () => onselect(item), onFocus: () => {
@@ -97,6 +101,17 @@
   }
   .landscape .art {
     aspect-ratio: 16 / 9;
+  }
+  .square .art,
+  .round .art {
+    aspect-ratio: 1;
+  }
+  .round .art {
+    border-radius: 50%;
+  }
+  .round .label {
+    align-items: center;
+    text-align: center;
   }
   img {
     width: 100%;

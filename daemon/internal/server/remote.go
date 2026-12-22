@@ -12,24 +12,28 @@ import (
 
 // Events other devices on the network (Home Assistant) may follow. The rest
 // (notifications, requests, raw keys) stay on the device.
-var remoteEvents = map[string]bool{"player": true, "youtube": true, "cec": true, "profile": true}
+var remoteEvents = map[string]bool{"player": true, "music": true, "youtube": true, "cec": true, "profile": true}
 
 // deviceState is everything a remote controller needs in one request.
 type deviceState struct {
 	Version  string          `json:"version"`
 	Hostname string          `json:"hostname"`
 	Profile  *profileSummary `json:"profile"`
-	// App is what's on screen: "home" (PiCouch), "player" or "youtube".
-	App     string        `json:"app"`
-	Player  player.State  `json:"player"`
-	YouTube youtube.State `json:"youtube"`
-	TV      cec.State     `json:"tv"`
+	// App is what's on screen: "home" (PiCouch), "player", "music" (the shell, with music playing) or "youtube".
+	App     string            `json:"app"`
+	Player  player.State      `json:"player"`
+	Music   player.MusicState `json:"music"`
+	YouTube youtube.State     `json:"youtube"`
+	TV      cec.State         `json:"tv"`
 }
 
 func (s *Server) deviceState(w http.ResponseWriter, r *http.Request) {
 	resp := deviceState{
 		Version: s.Version, Hostname: s.hostname, App: "home",
-		Player: player.State{State: "idle"}, TV: cec.State{TV: "unknown"},
+		Player: player.State{State: "idle"}, Music: player.MusicState{State: "idle"}, TV: cec.State{TV: "unknown"},
+	}
+	if s.Music != nil {
+		resp.Music = s.Music.State()
 	}
 	resp.Profile = s.activeProfile()
 	if s.Player != nil {
@@ -46,6 +50,8 @@ func (s *Server) deviceState(w http.ResponseWriter, r *http.Request) {
 		resp.App = "player"
 	case resp.YouTube.Visible:
 		resp.App = "youtube"
+	case resp.Music.State != "idle":
+		resp.App = "music"
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -58,6 +64,14 @@ func (s *Server) playerCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid command")
+		return
+	}
+	if (s.Player == nil || !s.Player.Active()) && s.musicActive() {
+		if !s.musicCommandDo(req.Command, req.Position, nil) {
+			writeError(w, http.StatusBadRequest, "invalid command")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if s.Player == nil || !s.Player.Active() {

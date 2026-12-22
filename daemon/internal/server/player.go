@@ -42,6 +42,7 @@ func (s *Server) playerPlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "playback is not available")
 		return
 	}
+	s.stopMusic()
 	if err := s.Player.Play(req.ID, req.FromStart); err != nil {
 		if errors.Is(err, errNotSignedIn) {
 			writeError(w, http.StatusUnauthorized, "Choose a profile first")

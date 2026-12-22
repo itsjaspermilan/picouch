@@ -335,6 +335,8 @@ class PiCouchRemoteCard extends HTMLElement {
     if (a.media_series_title) {
       sub = title
       title = a.media_series_title
+    } else if (a.media_artist) {
+      sub = a.media_artist
     } else if (remote?.attributes?.current_activity) {
       sub = remote.attributes.current_activity
     }

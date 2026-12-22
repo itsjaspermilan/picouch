@@ -51,6 +51,12 @@ type card struct {
 	Unplayed   int      `json:"unplayed,omitempty"`
 	Played     bool     `json:"played"`
 	Favorite   bool     `json:"favorite"`
+	Artist     string   `json:"artist,omitempty"`   // music: the album's or song's artists
+	ArtistID   string   `json:"artistId,omitempty"` // music: the main artist, for their page
+	Album      string   `json:"album,omitempty"`    // songs
+	AlbumID    string   `json:"albumId,omitempty"`  // songs
+	Track      *int     `json:"track,omitempty"`    // songs: number on the disc
+	Disc       *int     `json:"disc,omitempty"`     // songs
 	Progress   float64  `json:"progress,omitempty"` // 0..1
 	Position   int64    `json:"position,omitempty"` // seconds
 	Images     images   `json:"images"`
@@ -117,6 +123,22 @@ func toCard(it jellyfin.Item) card {
 	if it.Type != "Episode" && it.Type != "Season" {
 		c.Season = nil
 	}
+	switch it.Type {
+	case "Audio":
+		c.Track, c.Disc, c.Episode, c.EpisodeEnd = it.IndexNumber, it.ParentIndexNumber, nil, nil
+		c.Album, c.AlbumID = it.Album, it.AlbumID
+		c.Artist = orElse(strings.Join(it.Artists, ", "), it.AlbumArtist)
+	case "MusicAlbum":
+		c.Artist = orElse(it.AlbumArtist, strings.Join(it.Artists, ", "))
+	}
+	if it.Type == "Audio" || it.Type == "MusicAlbum" {
+		for _, a := range append(it.AlbumArtists, it.ArtistItems...) {
+			if a.ID != "" {
+				c.ArtistID = a.ID
+				break
+			}
+		}
+	}
 	if ud := it.UserData; ud != nil {
 		c.Played = ud.Played
 		c.Favorite = ud.IsFavorite
@@ -139,6 +161,8 @@ func toCard(it jellyfin.Item) card {
 	case "Episode":
 		c.Images.Poster = imageURL(it.SeriesID, "Primary", it.SeriesPrimaryImageTag)
 		c.Images.Thumb = orElse(own("Primary"), imageURL(it.ParentThumbItemID, "Thumb", it.ParentThumbImageTag), backdrop)
+	case "Audio":
+		c.Images.Poster = orElse(imageURL(it.AlbumID, "Primary", it.AlbumPrimaryImageTag), own("Primary"))
 	case "Season":
 		c.Images.Poster = orElse(own("Primary"), imageURL(it.SeriesID, "Primary", it.SeriesPrimaryImageTag))
 		c.Images.Thumb = orElse(imageURL(it.ParentThumbItemID, "Thumb", it.ParentThumbImageTag), backdrop)
@@ -330,7 +354,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-var browseTypes = map[string]string{"movies": "Movie", "shows": "Series"}
+var browseTypes = map[string]string{"movies": "Movie", "shows": "Series", "albums": "MusicAlbum", "artists": "MusicArtist"}
 
 var browseSorts = map[string][2]string{
 	"added":  {"DateCreated,SortName", "Descending"},
@@ -382,7 +406,14 @@ func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
 		q.Filters = "IsUnplayed"
 	}
 	s.withUser(w, r, func(ctx context.Context, jf *jellyfin.Client, userID string) (any, error) {
-		page, err := jf.Items(ctx, userID, q)
+		var page *jellyfin.ItemsPage
+		var err error
+		if kind == "MusicArtist" {
+			// Only artists with albums of their own, not every featured guest.
+			page, err = jf.AlbumArtists(ctx, userID, q)
+		} else {
+			page, err = jf.Items(ctx, userID, q)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -397,7 +428,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.withUser(w, r, func(ctx context.Context, jf *jellyfin.Client, userID string) (any, error) {
-		page, err := jf.Items(ctx, userID, jellyfin.ItemQuery{Types: "Movie,Series,Episode", SearchTerm: term, Limit: 48})
+		page, err := jf.Items(ctx, userID, jellyfin.ItemQuery{Types: "Movie,Series,Episode,MusicArtist,MusicAlbum", SearchTerm: term, Limit: 48})
 		if err != nil {
 			return nil, err
 		}

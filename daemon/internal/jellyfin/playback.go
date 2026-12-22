@@ -151,6 +151,18 @@ func (c *Client) StreamURL(itemID string, src MediaSource, playSessionID string)
 	return c.BaseURL + "/Videos/" + url.PathEscape(itemID) + "/stream?" + q.Encode()
 }
 
+// AudioURL is the URL mpv opens for a music track: the file as it is, since mpv plays every audio format.
+func (c *Client) AudioURL(itemID, playSessionID string) string {
+	q := url.Values{
+		"static":        {"true"},
+		"mediaSourceId": {itemID},
+		"deviceId":      {c.Device.ID},
+		"playSessionId": {playSessionID},
+		"api_key":       {c.Token},
+	}
+	return c.BaseURL + "/Audio/" + url.PathEscape(itemID) + "/stream?" + q.Encode()
+}
+
 // ServerURL makes a server-relative URL (like TranscodingUrl or a subtitle
 // DeliveryUrl) absolute and authenticated.
 func (c *Client) ServerURL(rel string) string {

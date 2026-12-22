@@ -109,7 +109,7 @@ class PiCouchMediaPlayer(PiCouchEntity, MediaPlayerEntity):
 
     @property
     def app_name(self) -> str | None:
-        return {"player": "Jellyfin", "youtube": "YouTube"}.get(self.coordinator.data.app, "PiCouch")
+        return {"player": "Jellyfin", "music": "Music", "youtube": "YouTube"}.get(self.coordinator.data.app, "PiCouch")
 
     @property
     def media_content_id(self) -> str | None:
@@ -120,6 +120,8 @@ class PiCouchMediaPlayer(PiCouchEntity, MediaPlayerEntity):
         if not self._playing:
             return None
         kind = self._player.get("type")
+        if kind == "Audio":
+            return MediaType.MUSIC
         if kind == "Episode":
             return MediaType.TVSHOW
         if kind == "Movie":
@@ -129,6 +131,14 @@ class PiCouchMediaPlayer(PiCouchEntity, MediaPlayerEntity):
     @property
     def media_title(self) -> str | None:
         return self._player.get("title") if self._playing else None
+
+    @property
+    def media_artist(self) -> str | None:
+        return self._player.get("artist") or None if self._playing else None
+
+    @property
+    def media_album_name(self) -> str | None:
+        return self._player.get("album") or None if self._playing else None
 
     @property
     def media_series_title(self) -> str | None:
@@ -159,7 +169,8 @@ class PiCouchMediaPlayer(PiCouchEntity, MediaPlayerEntity):
 
     @property
     def media_image_url(self) -> str | None:
-        item = self._player.get("itemId")
+        # Songs show their album's cover.
+        item = self._player.get("imageId") or self._player.get("itemId")
         return self.coordinator.client.image_url(item) if self._playing and item else None
 
     @property

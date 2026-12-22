@@ -23,7 +23,7 @@ RECONNECT_MIN = 2
 RECONNECT_MAX = 60
 
 # Event type → key in the /api/state document.
-EVENT_KEYS = {"player": "player", "youtube": "youtube", "cec": "tv", "profile": "profile"}
+EVENT_KEYS = {"player": "player", "music": "music", "youtube": "youtube", "cec": "tv", "profile": "profile"}
 
 
 @dataclass
@@ -39,7 +39,8 @@ class PiCouchData:
 
     @property
     def player(self) -> dict[str, Any]:
-        return self.state.get("player") or {"state": "idle"}
+        """What's playing: the video player, or else the music playing behind the shell."""
+        return _playing(self.state) or self.state.get("player") or {"state": "idle"}
 
     @property
     def tv(self) -> dict[str, Any]:
@@ -50,12 +51,25 @@ class PiCouchData:
         return self.state.get("profile")
 
 
+def _active(part: dict[str, Any] | None) -> bool:
+    return (part or {}).get("state", "idle") != "idle"
+
+
+def _playing(state: dict[str, Any]) -> dict[str, Any] | None:
+    for key in ("player", "music"):
+        if _active(state.get(key)):
+            return state[key]
+    return None
+
+
 def current_app(state: dict[str, Any]) -> str:
     """Mirror of the daemon's rule for what's on screen."""
-    if (state.get("player") or {}).get("state", "idle") != "idle":
+    if _active(state.get("player")):
         return "player"
     if (state.get("youtube") or {}).get("visible"):
         return "youtube"
+    if _active(state.get("music")):
+        return "music"
     return "home"
 
 
@@ -82,7 +96,7 @@ class PiCouchCoordinator(DataUpdateCoordinator[PiCouchData]):
 
     def _with_position_time(self, state: dict[str, Any]) -> PiCouchData:
         stamp = None
-        if (state.get("player") or {}).get("state", "idle") != "idle":
+        if _playing(state) is not None:
             stamp = dt_util.utcnow()
         return PiCouchData(state=state, position_updated_at=stamp)
 
@@ -92,10 +106,10 @@ class PiCouchCoordinator(DataUpdateCoordinator[PiCouchData]):
             return
         state = {**self.data.state, key: event.get("data")}
         state["app"] = current_app(state)
-        if key == "player":
+        if key in ("player", "music"):
             data = self._with_position_time(state)
         else:
-            # Only player events carry a fresh position; keep the old timestamp so HA's clock stays right.
+            # Only player and music events carry a fresh position; keep the old timestamp so HA's clock stays right.
             data = PiCouchData(state=state, position_updated_at=self.data.position_updated_at)
         self.async_set_updated_data(data)
 

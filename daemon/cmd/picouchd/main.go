@@ -62,6 +62,15 @@ func main() {
 		Settings:   api,
 	})
 	api.Player = pl
+	music := player.NewMusic(player.MusicOptions{
+		Client:     api.UserClient,
+		Hub:        hub,
+		RuntimeDir: runtimeDir,
+		MPVPath:    *mpvPath,
+		Log:        slog.Default(),
+		Settings:   api,
+	})
+	api.Music = music
 	yt := youtube.New(youtube.Options{
 		Browser: *browserPath,
 		DataDir: filepath.Join(filepath.Dir(*statePath), "youtube"),
@@ -91,9 +100,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	playerDone := make(chan struct{})
+	musicDone := make(chan struct{})
 	go func() {
 		pl.Run(ctx)
 		close(playerDone)
+	}()
+	go func() {
+		music.Run(ctx)
+		close(musicDone)
 	}()
 	go api.WatchRequests(ctx, time.Minute)
 	go tv.Run(ctx)
@@ -111,9 +125,12 @@ func main() {
 		os.Exit(1)
 	}
 	yt.Close()
-	select {
-	case <-playerDone:
-	case <-time.After(5 * time.Second):
+	deadline := time.After(5 * time.Second)
+	for _, done := range []chan struct{}{playerDone, musicDone} {
+		select {
+		case <-done:
+		case <-deadline:
+		}
 	}
 }
 
@@ -132,6 +149,11 @@ func wakeTVOnPlay(ctx context.Context, hub *events.Hub, tv *cec.Controller) {
 			}
 			switch st := ev.Data.(type) {
 			case player.State:
+				if st.State == "loading" {
+					go tv.Wake()
+				}
+			case player.MusicState:
+				// The soundbar listens through the TV, so music wakes it too.
 				if st.State == "loading" {
 					go tv.Wake()
 				}

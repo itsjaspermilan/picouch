@@ -51,6 +51,26 @@ async def test_idle_then_playing_over_events(hass: HomeAssistant, client, events
     assert hass.states.get(REMOTE).state == "off"
 
 
+async def test_music_behind_the_shell(hass: HomeAssistant, client, events, entry) -> None:
+    await setup(hass, entry)
+    await push(hass, events, "music", {
+        "state": "playing", "itemId": "song1", "imageId": "album1", "type": "Audio", "title": "Sweat",
+        "artist": "Channel Tres", "album": "Head Rush", "position": 30, "duration": 200,
+    })
+    state = hass.states.get(MP)
+    assert state.state == "playing"
+    assert state.attributes["app_name"] == "Music"
+    assert state.attributes["media_content_type"] == "music"
+    assert state.attributes["media_artist"] == "Channel Tres"
+    assert state.attributes["media_album_name"] == "Head Rush"
+    assert state.attributes["media_position"] == 30
+    entity = hass.data["entity_components"]["media_player"].get_entity(MP)
+    assert entity.media_image_url.startswith("http://192.168.1.50:8099/api/images/album1/Primary")
+
+    await push(hass, events, "music", {"state": "idle", "position": 0, "duration": 0})
+    assert hass.states.get(MP).state == "idle"
+
+
 async def test_transport_and_source(hass: HomeAssistant, client, events, entry) -> None:
     await setup(hass, entry)
     await push(hass, events, "player", PLAYING)

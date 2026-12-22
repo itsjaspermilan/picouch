@@ -44,7 +44,12 @@ export function cardTitle(it: Item): string {
   return it.name
 }
 
+export function isMusic(it: Pick<Item, 'type'>): boolean {
+  return it.type === 'MusicAlbum' || it.type === 'MusicArtist' || it.type === 'Audio'
+}
+
 export function cardSubtitle(it: Item): string {
+  if (it.type === 'MusicAlbum' || it.type === 'Audio') return it.artist ?? ''
   if (it.type === 'Episode') return [episodeCode(it), it.name].filter(Boolean).join('  ')
   if (it.type === 'Season') return it.name
   return ''

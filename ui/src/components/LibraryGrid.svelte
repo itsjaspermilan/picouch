@@ -2,12 +2,19 @@
   import { cascade } from '../lib/motion'
   import { untrack } from 'svelte'
   import { keep, library, type BrowseKind, type BrowseSort, type Item } from '../lib/api'
+  import { music } from '../lib/music.svelte'
   import { focusable } from '../lib/focus'
-  import { openItem } from '../lib/open'
+  import { openItem, openNowPlaying, playMusic } from '../lib/open'
+  import Eq from './Eq.svelte'
   import Card from './Card.svelte'
   import Spinner from './Spinner.svelte'
 
-  let { kind }: { kind: BrowseKind } = $props()
+  let { kind: section }: { kind: 'movies' | 'shows' | 'music' } = $props()
+
+  /** Music browses albums or artists; artists only make sense A–Z. */
+  let musicView = $state<'albums' | 'artists'>('albums')
+  const kind = $derived<BrowseKind>(section === 'music' ? musicView : section)
+  const nouns: Record<BrowseKind, string> = { movies: 'movies', shows: 'shows', albums: 'albums', artists: 'artists' }
 
   const sorts: { id: BrowseSort; label: string }[] = [
     { id: 'added', label: 'Recently Added' },
@@ -18,6 +25,10 @@
   const pageSize = 70
 
   let sort = $state<BrowseSort>('added')
+  const shownSorts = $derived(
+    kind === 'artists' ? sorts.filter((s) => s.id === 'name') : kind === 'albums' ? sorts.filter((s) => s.id !== 'rating') : sorts,
+  )
+  const effectiveSort = $derived(kind === 'artists' ? 'name' : sort)
   let unwatched = $state(false)
   let items = $state<Item[]>([])
   let total = $state(0)
@@ -28,7 +39,7 @@
   async function reload() {
     const gen = ++generation
     error = ''
-    const opts = { sort, unwatched, limit: pageSize }
+    const opts = { sort: effectiveSort, unwatched: unwatched && section !== 'music', limit: pageSize }
     const cached = library.browse.peek(kind, opts)
     items = cached?.items ?? []
     total = cached?.total ?? 0
@@ -48,7 +59,12 @@
     if (loading && gen === generation) return
     loading = true
     try {
-      const page = await library.browse(kind, { sort, unwatched, start: items.length, limit: pageSize })
+      const page = await library.browse(kind, {
+        sort: effectiveSort,
+        unwatched: unwatched && section !== 'music',
+        start: items.length,
+        limit: pageSize,
+      })
       if (gen !== generation) return
       items = [...items, ...page.items]
       total = page.total
@@ -60,7 +76,7 @@
   }
 
   $effect(() => {
-    void sort
+    void effectiveSort
     void unwatched
     void kind
     untrack(reload)
@@ -73,16 +89,35 @@
 
 <div class="library">
   <div class="filters" data-focus-group>
-    {#each sorts as s (s.id)}
-      <button class={['chip', { on: sort === s.id }]} {@attach focusable({ onSelect: () => (sort = s.id) })}>
-        {s.label}
+    {#if section === 'music'}
+      {#if music.active}
+        <button class="chip now" {@attach focusable({ onSelect: () => openNowPlaying() })}>
+          <Eq playing={music.playing} />Now Playing
+        </button>
+      {/if}
+      <button class="chip" {@attach focusable({ onSelect: () => playMusic({ shuffle: true }) })}>⤮ Shuffle All</button>
+      <span class="sep"></span>
+      {#each ['albums', 'artists'] as const as v (v)}
+        <button class={['chip', { on: musicView === v }]} {@attach focusable({ onSelect: () => (musicView = v) })}>
+          {v === 'albums' ? 'Albums' : 'Artists'}
+        </button>
+      {/each}
+      {#if kind === 'albums'}<span class="sep"></span>{/if}
+    {/if}
+    {#if kind !== 'artists'}
+      {#each shownSorts as s (s.id)}
+        <button class={['chip', { on: sort === s.id }]} {@attach focusable({ onSelect: () => (sort = s.id) })}>
+          {s.label}
+        </button>
+      {/each}
+    {/if}
+    {#if section !== 'music'}
+      <span class="sep"></span>
+      <button class={['chip', { on: unwatched }]} {@attach focusable({ onSelect: () => (unwatched = !unwatched) })}>
+        {unwatched ? '● ' : ''}Unwatched
       </button>
-    {/each}
-    <span class="sep"></span>
-    <button class={['chip', { on: unwatched }]} {@attach focusable({ onSelect: () => (unwatched = !unwatched) })}>
-      {unwatched ? '● ' : ''}Unwatched
-    </button>
-    <span class="count">{total ? `${total} ${kind === 'movies' ? 'movies' : 'shows'}` : ''}</span>
+    {/if}
+    <span class="count">{total ? `${total} ${nouns[kind]}` : ''}</span>
   </div>
 
   <div class="scroller">
@@ -91,7 +126,7 @@
     {:else if !items.length && loading}
       <div class="center"><Spinner /></div>
     {:else if !items.length}
-      <p class="empty">Nothing here{unwatched ? ' you haven’t watched' : ''}.</p>
+      <p class="empty">Nothing here{unwatched && section !== 'music' ? ' you haven’t watched' : ''}.</p>
     {:else}
       <div class="grid" data-focus-group {@attach cascade}>
         {#each items as it, i (it.id)}
@@ -136,6 +171,12 @@
     background: var(--text);
     color: var(--bg);
     transform: scale(1.06);
+  }
+  .now {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--accent);
   }
   .sep {
     width: 2px;

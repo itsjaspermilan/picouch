@@ -7,18 +7,24 @@
   import { focusEngine, focusScope } from './lib/focus'
   import { onEvent, onKey, onPower, startInput } from './lib/input'
   import { nav } from './lib/nav.svelte'
+  import { music } from './lib/music.svelte'
+  import { openNowPlaying } from './lib/open'
   import { player } from './lib/player.svelte'
   import { session } from './lib/session.svelte'
   import { play, soundsWhen, warmUpSounds } from './lib/sound'
   import { showAccent } from './lib/theme'
   import { toast } from './lib/toast.svelte'
+  import MiniPlayer from './components/MiniPlayer.svelte'
   import RemoteStatus from './components/RemoteStatus.svelte'
   import Toast from './components/Toast.svelte'
   import Home from './screens/Home.svelte'
+  import NowPlaying from './screens/NowPlaying.svelte'
+  import Player from './screens/Player.svelte'
   import Profiles from './screens/Profiles.svelte'
   import Welcome from './screens/Welcome.svelte'
 
   let ready = $state(false)
+  const topScreen = $derived(nav.stack.at(-1)?.component)
 
   // Pages slide in from the right and back out to the right; the page underneath
   // drifts left (see .below). Starting over (Home, profile switch) cross-fades.
@@ -89,6 +95,7 @@
 
   onMount(() => {
     player.start()
+    music.start()
     // The shell is hidden behind a video, so it stays quiet then.
     soundsWhen(() => player.state.state === 'idle')
     warmUpSounds()
@@ -99,6 +106,15 @@
       if (key === 'back') return nav.back()
       if (key === 'home' && session.profile) {
         nav.reset(Home)
+        return true
+      }
+      // Keyboard media keys (the remote's go straight to the daemon).
+      if (music.active && (key === 'playpause' || key === 'next' || key === 'previous' || key === 'stop')) {
+        music.command(key)
+        return true
+      }
+      if (key === 'menu' && music.active && session.profile) {
+        openNowPlaying()
         return true
       }
       return false
@@ -139,6 +155,7 @@
 
 <Toast />
 <RemoteStatus />
+<MiniPlayer hidden={!session.profile || topScreen === NowPlaying || topScreen === Player} />
 
 <style>
   .splash {

@@ -72,5 +72,8 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 	if (req.LevelVolume != nil || req.SubtitleSize != nil) && s.Player != nil {
 		s.Player.ApplySettings()
 	}
+	if req.LevelVolume != nil && s.Music != nil {
+		s.Music.ApplySettings()
+	}
 	writeJSON(w, http.StatusOK, s.currentSettings())
 }

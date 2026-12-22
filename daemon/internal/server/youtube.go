@@ -44,6 +44,7 @@ func (s *Server) youtubeOpen(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.stopMusic()
 	if err := s.YouTube.Open(id); err != nil {
 		writeError(w, http.StatusInternalServerError, "YouTube didn't start: "+err.Error())
 		return

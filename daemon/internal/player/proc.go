@@ -86,12 +86,42 @@ func launchMPV(ctx context.Context, path, runtimeDir string, log *slog.Logger) (
 		args = append(args, "--include="+extra)
 	}
 	if fileExists(debugFlag) {
-		if logFile, err := debugLogFile(); err == nil {
+		if logFile, err := debugLogFile("mpv.log"); err == nil {
 			args = append(args, "--log-file="+logFile)
 		} else {
 			log.Warn("no mpv debug log", "err", err)
 		}
 	}
+	return startMPV(ctx, path, socket, args, log)
+}
+
+// launchMusicMPV starts a second, audio-only mpv for music. It never opens a
+// window, so the shell stays on screen and keeps the remote while music plays.
+func launchMusicMPV(ctx context.Context, path, runtimeDir string, log *slog.Logger) (conn, error) {
+	dir := filepath.Join(runtimeDir, "picouch")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	socket := filepath.Join(dir, "mpv-music.sock")
+	_ = os.Remove(socket)
+	args := []string{
+		"--no-config",
+		"--idle=yes", "--force-window=no", "--video=no", "--audio-display=no",
+		"--input-ipc-server=" + socket, "--no-input-default-bindings", "--input-terminal=no",
+		"--audio-client-name=PiCouch Music",
+		"--gapless-audio=weak", "--prefetch-playlist=yes",
+		"--cache=yes", "--network-timeout=30", "--ytdl=no",
+		"--msg-level=all=warn",
+	}
+	if fileExists(debugFlag) {
+		if logFile, err := debugLogFile("mpv-music.log"); err == nil {
+			args = append(args, "--log-file="+logFile)
+		}
+	}
+	return startMPV(ctx, path, socket, args, log)
+}
+
+func startMPV(ctx context.Context, path, socket string, args []string, log *slog.Logger) (conn, error) {
 	cmd := exec.Command(path, args...)
 	cmd.Stdout = io.Discard
 	stderr, err := cmd.StderrPipe()
@@ -165,7 +195,7 @@ func logLines(r io.Reader, log *slog.Logger) {
 const debugFlag = "/etc/picouch/debug"
 
 // debugLogFile returns where a new mpv writes its log, keeping the previous one.
-func debugLogFile() (string, error) {
+func debugLogFile(name string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -174,7 +204,7 @@ func debugLogFile() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "mpv.log")
+	path := filepath.Join(dir, name)
 	_ = os.Rename(path, path+".1")
 	return path, nil
 }
