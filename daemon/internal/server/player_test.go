@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -30,6 +31,7 @@ func (f *fakePlayer) Stop()               { f.cmds = append(f.cmds, "stop") }
 func (f *fakePlayer) Key(key string)      { f.keys = append(f.keys, key) }
 func (f *fakePlayer) State() player.State { return player.State{State: "playing"} }
 func (f *fakePlayer) Active() bool        { return f.active }
+func (f *fakePlayer) RefreshAudioFilter() { f.cmds = append(f.cmds, "af") }
 
 func TestRemoteDrivesThePlayerWhileItIsActive(t *testing.T) {
 	store, err := config.Open(filepath.Join(t.TempDir(), "state.json"))
@@ -75,5 +77,29 @@ func TestRemoteDrivesThePlayerWhileItIsActive(t *testing.T) {
 	}
 	if code := api.call("POST", "/api/player/play", `{"id":"`+jasperID+`"}`, nil); code != 202 || len(fp.played) != 1 {
 		t.Errorf("play: %d %v", code, fp.played)
+	}
+}
+
+func TestVolumeLevelingSetting(t *testing.T) {
+	api := newTestAPI(t)
+	fp := &fakePlayer{}
+	api.srv.Player = fp
+	var got settings
+	if api.call("GET", "/api/settings", "", &got); !got.LevelVolume {
+		t.Fatal("volume levelling should be on by default")
+	}
+	if code := api.call("PUT", "/api/settings", `{"levelVolume":false}`, &got); code != http.StatusOK || got.LevelVolume {
+		t.Fatalf("PUT = %d %+v", code, got)
+	}
+	if api.srv.LevelVolume() || !api.store.Get().VolumeLevelingOff {
+		t.Error("setting not saved")
+	}
+	if len(fp.cmds) != 1 || fp.cmds[0] != "af" {
+		t.Errorf("player not told: %v", fp.cmds)
+	}
+	// Other settings in later PUTs leave it alone.
+	api.call("PUT", "/api/settings", `{}`, &got)
+	if got.LevelVolume {
+		t.Error("an empty PUT turned levelling back on")
 	}
 }

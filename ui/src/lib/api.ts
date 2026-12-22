@@ -13,6 +13,12 @@ export interface Profile {
   accent?: string
 }
 
+/** Device-wide preferences, shared by every profile. */
+export interface Settings {
+  /** Even out loudness between shows and scenes. */
+  levelVolume: boolean
+}
+
 export interface Status {
   version: string
   hostname: string
@@ -157,6 +163,8 @@ export const api = {
     return request<Profile>('POST', `/api/profiles/${id}/activate`)
   },
   signOut: (id: string) => request<void>('POST', `/api/profiles/${id}/signout`),
+  settings: () => request<Settings>('GET', '/api/settings'),
+  setSettings: (changes: Partial<Settings>) => request<Settings>('PUT', '/api/settings', changes),
   /** Saves a profile's theme colour; '' goes back to the default. */
   setAccent: (id: string, accent: string) => request<void>('PUT', `/api/profiles/${id}/accent`, { accent }),
   startQuickConnect: () => request<{ id: string; code: string }>('POST', '/api/quickconnect'),

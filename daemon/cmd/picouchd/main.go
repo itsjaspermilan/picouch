@@ -53,12 +53,13 @@ func main() {
 		runtimeDir = os.TempDir()
 	}
 	pl := player.New(player.Options{
-		Client:     api.UserClient,
-		Hub:        hub,
-		RuntimeDir: runtimeDir,
-		MPVPath:    *mpvPath,
-		Log:        slog.Default(),
-		Accent:     api.ActiveAccent,
+		Client:      api.UserClient,
+		Hub:         hub,
+		RuntimeDir:  runtimeDir,
+		MPVPath:     *mpvPath,
+		Log:         slog.Default(),
+		Accent:      api.ActiveAccent,
+		LevelVolume: api.LevelVolume,
 	})
 	api.Player = pl
 	yt := youtube.New(youtube.Options{

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,6 +235,8 @@ type harness struct {
 	mpv *fakeMPV
 	jf  *fakeServer
 	hub <-chan events.Event
+	// level is what Options.LevelVolume reports.
+	level atomic.Bool
 }
 
 func newHarness(t *testing.T) *harness {
@@ -251,11 +254,13 @@ func newHarness(t *testing.T) *harness {
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		launch:     func(context.Context) (conn, error) { return m, nil },
 	})
+	h := &harness{t: t, p: p, mpv: m, jf: jf, hub: sub}
+	p.opts.LevelVolume = h.level.Load
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { p.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &harness{t: t, p: p, mpv: m, jf: jf, hub: sub}
+	return h
 }
 
 // waitState waits for the player to publish a state.
@@ -513,5 +518,21 @@ func TestTellsTheShellOnceTheResumePointIsSaved(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no progress event after stopping")
 		}
+	}
+}
+
+func TestVolumeLevelingFollowsTheSetting(t *testing.T) {
+	h := newHarness(t)
+	h.level.Store(true)
+	h.startPlaying()
+	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "af=%") || !strings.Contains(opts, "dynaudnorm") {
+		t.Errorf("loadfile options %q don't level the volume", opts)
+	}
+
+	h.level.Store(false)
+	h.p.RefreshAudioFilter()
+	h.sync()
+	if set := h.mpv.find("set_property"); set == nil || set[1] != "af" || set[2] != "" {
+		t.Errorf("turning levelling off sent %v", set)
 	}
 }

@@ -41,6 +41,8 @@ type Options struct {
 	Log        *slog.Logger
 	// Accent returns the active profile's theme colour (#rrggbb, or "" for the default).
 	Accent func() string
+	// LevelVolume reports whether to even out loudness between and within videos.
+	LevelVolume func() bool
 
 	launch func(ctx context.Context) (conn, error)
 	now    func() time.Time
@@ -540,6 +542,9 @@ func (p *Player) load() {
 		}
 	}
 	opts = append(opts, "force-media-title="+optValue(s.title))
+	if p.levelVolume() {
+		opts = append(opts, "af="+optValue(levelFilter))
+	}
 	res, err := p.command("loadfile", s.url, "replace", -1, strings.Join(opts, ","))
 	if err != nil {
 		p.fail("The player couldn't open this video")
@@ -551,6 +556,30 @@ func (p *Player) load() {
 	_ = json.Unmarshal(res, &r)
 	s.entryID = r.EntryID
 	go p.fetchExtras(s)
+}
+
+// levelFilter evens out loudness. Gain follows a 15 s window, so it brings quiet
+// and loud shows (and scenes) to a similar level without pumping on every
+// explosion; it costs a few percent of a core on the Pi, unlike loudnorm's 30%.
+const levelFilter = "lavfi=[dynaudnorm=f=500:g=31:p=0.9:m=10]"
+
+func (p *Player) levelVolume() bool {
+	return p.opts.LevelVolume != nil && p.opts.LevelVolume()
+}
+
+// RefreshAudioFilter applies a change to the volume levelling setting to the
+// video that is playing.
+func (p *Player) RefreshAudioFilter() {
+	p.post(func() {
+		if p.s == nil {
+			return
+		}
+		af := ""
+		if p.levelVolume() {
+			af = levelFilter
+		}
+		_, _ = p.command("set_property", "af", af)
+	})
 }
 
 // optValue quotes a loadfile option value so commas can't split it.

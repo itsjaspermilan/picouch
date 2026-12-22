@@ -73,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/profiles/{id}/activate", s.activateProfile)
 	mux.HandleFunc("POST /api/profiles/{id}/signout", s.signOut)
 	mux.HandleFunc("PUT /api/profiles/{id}/accent", s.setAccent)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings", s.setSettings)
 	mux.HandleFunc("POST /api/quickconnect", s.startQuickConnect)
 	mux.HandleFunc("GET /api/quickconnect/{id}", s.pollQuickConnect)
 

@@ -83,7 +83,7 @@ on `localhost:8099`; the VM forwards that port.
 - Jellyfin ignores resume points below 5% of the runtime, so stopping early
   doesn't add an item to Continue Watching.
 
-## Profiles and theme
+## Profiles, theme and settings
 
 - Each profile has an accent colour, picked in Settings (the gear next to the avatar).
   It is stored in the daemon's state, keyed by Jellyfin user, and survives sign-out.
@@ -93,6 +93,11 @@ on `localhost:8099`; the VM forwards that port.
   `@property`, so it fades between colours. "Who's watching?" switches to the colour of
   whoever has focus. Use `var(--accent)` or `color-mix()` with it, never a fixed amber.
 - The player OSD (bar, Up Next, menu checks) uses the active profile's accent too.
+- Device-wide settings live at `GET/PUT /api/settings` (`{"levelVolume": true}`; PUT
+  changes only the fields it sends). "Even out volume" (on by default) runs mpv's audio
+  through `dynaudnorm` with a 15 s window, which costs a few percent of a core;
+  `loudnorm` sounds similar but costs about 30% of a core on the Pi. Toggling it
+  applies to the video that's playing.
 
 ## Seerr
 

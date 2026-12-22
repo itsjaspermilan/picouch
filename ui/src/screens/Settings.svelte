@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
-  import { api } from '../lib/api'
+  import { onDestroy, onMount } from 'svelte'
+  import { api, type Settings } from '../lib/api'
   import { focusable } from '../lib/focus'
   import { nav } from '../lib/nav.svelte'
   import { session } from '../lib/session.svelte'
@@ -12,6 +12,20 @@
   let saved = $state(session.profile?.accent ?? DEFAULT_ACCENT)
   let focused = $state<string | null>(null)
   const focusedName = $derived(ACCENTS.find((a) => a.color === (focused ?? saved))?.name ?? '')
+
+  let device = $state<Settings | null>(null)
+  onMount(async () => {
+    device = await api.settings().catch(() => null)
+  })
+
+  async function toggleLevelVolume() {
+    if (!device) return
+    try {
+      device = await api.setSettings({ levelVolume: !device.levelVolume })
+    } catch (e) {
+      toast.show((e as Error).message)
+    }
+  }
 
   // Focus previews a colour; leaving without choosing puts the saved one back.
   onDestroy(restoreAccent)
@@ -68,6 +82,20 @@
     </div>
     <p class="name">{focusedName}</p>
   </div>
+
+  {#if device}
+    <div class="group">
+      <h2>Sound</h2>
+      <p class="hint">For everyone on this TV.</p>
+      <button class="toggle" role="switch" aria-checked={device.levelVolume} {@attach focusable({ onSelect: toggleLevelVolume })}>
+        <span class="label">
+          <strong>Even out volume</strong>
+          <span>Keeps shows at a similar level and softens sudden loud scenes.</span>
+        </span>
+        <span class={['switch', { on: device.levelVolume }]}></span>
+      </button>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -77,7 +105,7 @@
     padding: calc(var(--safe-y) * 1.5) var(--safe-x);
     display: flex;
     flex-direction: column;
-    gap: 72px;
+    gap: 56px;
     background: radial-gradient(
       1400px 800px at 50% 110%,
       color-mix(in srgb, var(--accent) 22%, transparent),
@@ -140,6 +168,68 @@
       0 0 0 6px var(--bg),
       0 0 0 11px var(--text),
       0 24px 50px rgba(0, 0, 0, 0.5);
+  }
+  .toggle {
+    font: inherit;
+    color: var(--text);
+    width: min(100%, 1000px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 48px;
+    text-align: left;
+    border: 0;
+    border-radius: var(--radius-lg);
+    padding: 28px 36px;
+    background: var(--surface);
+    transition:
+      transform 160ms var(--ease),
+      background 160ms var(--ease);
+  }
+  .toggle:global([data-focused]) {
+    transform: scale(1.03);
+    background: var(--surface-strong);
+    box-shadow: 0 0 0 4px var(--text);
+  }
+  .label {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .label strong {
+    font-size: 30px;
+    font-weight: 600;
+  }
+  .label span {
+    font-size: 22px;
+    color: var(--text-dim);
+  }
+  .switch {
+    flex: none;
+    position: relative;
+    width: 84px;
+    height: 48px;
+    border-radius: 999px;
+    background: var(--surface-strong);
+    transition: background 200ms var(--ease);
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--text);
+    transition: transform 200ms var(--ease);
+  }
+  .switch.on {
+    background: var(--accent);
+  }
+  .switch.on::after {
+    transform: translateX(36px);
+    background: var(--accent-text);
   }
   .name {
     margin-top: 36px;

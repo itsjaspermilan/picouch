@@ -41,6 +41,8 @@ type State struct {
 	// Accents holds each profile's theme colour (#rrggbb) by Jellyfin user ID.
 	// Kept apart from Profiles so it survives signing out.
 	Accents map[string]string `json:"accents,omitempty"`
+	// VolumeLevelingOff turns off evening out loudness between and within videos.
+	VolumeLevelingOff bool `json:"volumeLevelingOff,omitempty"`
 }
 
 // Store is a concurrency-safe, file-backed State. The file holds access tokens,
