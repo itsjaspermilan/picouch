@@ -43,6 +43,15 @@ write_session_file() {
 . /etc/os-release
 [ "${VERSION_CODENAME:-}" = trixie ] || log "Warning: tested on Debian 13 (trixie); this is ${PRETTY_NAME:-unknown}"
 
+# A Pi has no clock battery: until NTP syncs, apt rejects package lists as "not live yet".
+if command -v timedatectl >/dev/null && [ "$(timedatectl show -p NTP --value 2>/dev/null)" = yes ]; then
+	for _ in $(seq 60); do
+		[ "$(timedatectl show -p NTPSynchronized --value)" = yes ] && break
+		[ "${_}" = 1 ] && log "Waiting for the clock to sync"
+		sleep 1
+	done
+fi
+
 log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

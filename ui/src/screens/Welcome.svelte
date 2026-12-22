@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { api, type Server } from '../lib/api'
-  import { focusable } from '../lib/focus'
+  import { focusable, focusEngine } from '../lib/focus'
   import { nav } from '../lib/nav.svelte'
   import Spinner from '../components/Spinner.svelte'
   import ServerAddress from './ServerAddress.svelte'
@@ -11,6 +11,8 @@
   let searching = $state(true)
   let connecting = $state<string | null>(null)
   let error = $state('')
+  let manual = $state<HTMLElement>()
+  let cards = $state<HTMLElement>()
 
   onMount(async () => {
     try {
@@ -19,6 +21,10 @@
       servers = []
     }
     searching = false
+    // Discovery takes a moment; if nobody moved meanwhile, a found server is the obvious choice.
+    await tick()
+    const first = cards?.querySelector<HTMLElement>('.card')
+    if (servers.length && first && focusEngine.current === manual) focusEngine.focus(first)
   })
 
   async function connect(server: Server) {
@@ -39,7 +45,7 @@
   <h1>Welcome to Pi<span>Couch</span></h1>
   <p class="lead">Choose your Jellyfin server to get started.</p>
 
-  <div class="cards" data-focus-group>
+  <div class="cards" data-focus-group bind:this={cards}>
     {#each servers as server (server.id)}
       <button class="card" {@attach focusable({ onSelect: () => connect(server), autofocus: true })}>
         <span class="icon">◉</span>
@@ -48,7 +54,7 @@
         {#if connecting === server.id}<Spinner />{/if}
       </button>
     {/each}
-    <button class="card" {@attach focusable({ onSelect: () => nav.push(ServerAddress) })}>
+    <button class="card" bind:this={manual} {@attach focusable({ onSelect: () => nav.push(ServerAddress) })}>
       <span class="icon">⌨</span>
       <strong>Enter an address</strong>
       <small>IP address or domain name</small>

@@ -3,10 +3,12 @@ package jellyfin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -77,5 +79,46 @@ func TestQuickConnectFlowSendsDeviceAuth(t *testing.T) {
 	}
 	if h := authHeaders[0]; !strings.Contains(h, `Client="PiCouch"`) || !strings.Contains(h, `DeviceId="dev1"`) || strings.Contains(h, "Token=") {
 		t.Fatalf("auth header %q", h)
+	}
+}
+
+func TestScanFindsJellyfinByItsWebPort(t *testing.T) {
+	jf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/System/Info/Public" {
+			fmt.Fprint(w, `{"LocalAddress":"http://172.18.0.9:8096","ServerName":"mediaserver","ProductName":"Jellyfin Server","Id":"abc"}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer jf.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"Id":"x","ProductName":"Something else"}`)
+	}))
+	defer other.Close()
+
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(jf.URL, "http://"))
+	p, _ := strconv.Atoi(port)
+	found := Scan(context.Background(), []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("127.0.0.2")}, p)
+	if len(found) != 1 || found[0].ID != "abc" || found[0].Name != "mediaserver" || found[0].URL != "http://127.0.0.1:"+port {
+		t.Errorf("found %+v", found)
+	}
+
+	_, port, _ = net.SplitHostPort(strings.TrimPrefix(other.URL, "http://"))
+	p, _ = strconv.Atoi(port)
+	if found := Scan(context.Background(), []net.IP{net.ParseIP("127.0.0.1")}, p); len(found) != 0 {
+		t.Errorf("took a non-Jellyfin server: %+v", found)
+	}
+}
+
+func TestSubnetHostsStaysWithinA24(t *testing.T) {
+	_, ipn, _ := net.ParseCIDR("10.1.0.0/16")
+	ipn.IP = net.ParseIP("10.1.2.3").To4()
+	hosts := subnetHosts(ipn)
+	if len(hosts) != 253 || hosts[0].String() != "10.1.2.1" || hosts[252].String() != "10.1.2.254" {
+		t.Errorf("got %d hosts from %v to %v", len(hosts), hosts[0], hosts[len(hosts)-1])
+	}
+	_, public, _ := net.ParseCIDR("8.8.8.0/24")
+	if len(subnetHosts(public)) != 0 {
+		t.Error("scanned a public network")
 	}
 }

@@ -12,10 +12,25 @@ import (
 func (s *Server) discover(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
+	// Ask over UDP and look for the web port at the same time; Jellyfin in Docker
+	// often only answers the latter.
+	scanned := make(chan []jellyfin.DiscoveredServer, 1)
+	go func() { scanned <- jellyfin.Scan(ctx, jellyfin.LocalHosts(), jellyfin.DefaultPort) }()
 	found, err := jellyfin.Discover(ctx)
-	if err != nil {
+	extra := <-scanned
+	if err != nil && len(extra) == 0 {
 		writeError(w, http.StatusInternalServerError, "discovery failed")
 		return
+	}
+	seen := map[string]bool{}
+	for _, srv := range found {
+		seen[srv.ID] = true
+	}
+	for _, srv := range extra {
+		if !seen[srv.ID] {
+			seen[srv.ID] = true
+			found = append(found, srv)
+		}
 	}
 	if found == nil {
 		found = []jellyfin.DiscoveredServer{}
