@@ -105,6 +105,10 @@ output * bg #0b0d12 solid_color
 # and quadruples the pixels the Pi has to draw. Sway falls back to the preferred mode if 1080p60 is missing.
 output * mode 1920x1080@60Hz
 for_window [app_id=".*"] fullscreen enable
+# Except the shell (Chromium --kiosk asks for fullscreen too): with no borders it fills the
+# screen anyway, and when sway hands fullscreen from it to a new mpv window it keeps
+# showing the shell, so the video plays with no picture.
+for_window [app_id="^chrome-127\.0\.0\.1__"] fullscreen disable
 # YouTube lives on its own workspace; picouchd switches to it once it has loaded.
 for_window [app_id="^picouch-youtube$"] move container to workspace youtube
 # A keyboard's Home key always comes back to PiCouch, even from inside YouTube.

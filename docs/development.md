@@ -73,6 +73,8 @@ on `localhost:8099`; the VM forwards that port.
   `~/.local/state/picouch/mpv.log` (the previous mpv's is `mpv.log.1`).
 - If mpv's picture isn't on screen 1.5s after a file loads, picouchd restarts its
   video output and logs mpv's video state and sway's windows ("video isn't on screen").
+  The known cause was sway handing fullscreen from the shell to mpv's new window, so the
+  shell is never fullscreen (see the sway config in `install/install.sh`).
 - Jellyfin ignores resume points below 5% of the runtime, so stopping early
   doesn't add an item to Continue Watching.
 
