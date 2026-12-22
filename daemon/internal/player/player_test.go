@@ -151,12 +151,19 @@ type fakeServer struct {
 	mu      sync.Mutex
 	reports []string
 	bodies  []map[string]any
+	// stopDelay makes Jellyfin slow to accept stop reports; itemFetches records what
+	// had been reported each time the item (and so its resume point) was fetched.
+	stopDelay   time.Duration
+	itemFetches [][]string
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
 	fs := &fakeServer{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /Items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		fs.mu.Lock()
+		fs.itemFetches = append(fs.itemFetches, append([]string(nil), fs.reports...))
+		fs.mu.Unlock()
 		fmt.Fprintf(w, `{"Id":%q,"Name":"The Honking","Type":"Episode","SeriesId":%q,"SeriesName":"Futurama",
 			"ParentIndexNumber":3,"IndexNumber":1,"RunTimeTicks":13559350000,
 			"UserData":{"PlaybackPositionTicks":4510000000}}`, r.PathValue("id"), seriesID)
@@ -179,6 +186,12 @@ func newFakeServer(t *testing.T) *fakeServer {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			fs.mu.Lock()
+			delay := fs.stopDelay
+			fs.mu.Unlock()
+			if name == "stopped" {
+				time.Sleep(delay)
+			}
 			fs.mu.Lock()
 			fs.reports = append(fs.reports, name)
 			fs.bodies = append(fs.bodies, body)
@@ -289,7 +302,7 @@ func TestPlayResumesWithJellyfinTracksAndReports(t *testing.T) {
 		t.Errorf("loaded %v", load[1])
 	}
 	opts := load[4].(string)
-	for _, want := range []string{"start=451.000", "aid=2", "sid=no", "force-media-title=%11%The Honking"} {
+	for _, want := range []string{"start=451.000", "pause=no", "aid=2", "sid=no", "force-media-title=%11%The Honking"} {
 		if !strings.Contains(opts, want) {
 			t.Errorf("loadfile options %q lack %q", opts, want)
 		}
@@ -406,5 +419,29 @@ func TestSeekPublishesThePosition(t *testing.T) {
 		case <-timeout:
 			t.Fatal("the new position was never published")
 		}
+	}
+}
+
+func TestPlayAgainWaitsForTheStopReport(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+	h.jf.mu.Lock()
+	h.jf.stopDelay = 300 * time.Millisecond
+	h.jf.mu.Unlock()
+
+	h.p.Stop()
+	if err := h.p.Play(episodeID, false); err != nil {
+		t.Fatal(err)
+	}
+	h.eventually("second item fetch", func() bool {
+		h.jf.mu.Lock()
+		defer h.jf.mu.Unlock()
+		return len(h.jf.itemFetches) == 2
+	})
+	h.jf.mu.Lock()
+	seen := h.jf.itemFetches[1]
+	h.jf.mu.Unlock()
+	if len(seen) == 0 || seen[len(seen)-1] != "stopped" {
+		t.Errorf("resume point fetched before the stop report landed; reports so far: %v", seen)
 	}
 }

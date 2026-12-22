@@ -375,9 +375,16 @@ func (p *Player) begin(jf *jellyfin.Client, userID, id string, fromStart bool, r
 	p.gen++
 	gen := p.gen
 	p.setState(State{State: "loading", ItemID: id})
+	flushed := p.flushReports()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		// Jellyfin saves the resume point when it gets the stop report, so let any
+		// pending reports land before asking where to start (Back, then Play again).
+		select {
+		case <-flushed:
+		case <-time.After(5 * time.Second):
+		}
 		s, err := p.prepare(ctx, jf, userID, id, fromStart, rs)
 		if err == nil {
 			_, err = p.ensureMPV(ctx)
@@ -512,7 +519,8 @@ func episodeCode(it *jellyfin.Item) string {
 // load hands the prepared session to mpv.
 func (p *Player) load() {
 	s := p.s
-	opts := []string{"start=" + strconv.FormatFloat(s.start, 'f', 3, 64)}
+	// mpv keeps pause across files: a video paused before Back would start the next one paused.
+	opts := []string{"start=" + strconv.FormatFloat(s.start, 'f', 3, 64), "pause=no"}
 	if s.method == "DirectPlay" {
 		if id := mpvTrackID(s.src, s.audio); id > 0 {
 			opts = append(opts, "aid="+strconv.Itoa(id))
@@ -911,6 +919,13 @@ func (p *Player) report(f func(context.Context) error) {
 	default:
 		p.opts.Log.Warn("dropping a Jellyfin playback report")
 	}
+}
+
+// flushReports returns a channel that closes once every report queued so far has been sent.
+func (p *Player) flushReports() <-chan struct{} {
+	done := make(chan struct{})
+	p.report(func(context.Context) error { close(done); return nil })
+	return done
 }
 
 // reporter sends reports one at a time so Jellyfin sees them in order.
