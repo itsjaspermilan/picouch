@@ -106,6 +106,7 @@ func TestRenderEscapesTextAndHidesWhenIdle(t *testing.T) {
 // fakeMPV records commands and lets tests inject events.
 type fakeMPV struct {
 	mu     sync.Mutex
+	props  map[string]string // get_property answers, as JSON
 	cmds   [][]any
 	events chan mpv.Event
 	done   chan struct{}
@@ -123,6 +124,12 @@ func (f *fakeMPV) Command(_ context.Context, args ...any) (json.RawMessage, erro
 	case "loadfile":
 		return json.RawMessage(`{"playlist_entry_id":7}`), nil
 	case "get_property":
+		f.mu.Lock()
+		v, ok := f.props[args[1].(string)]
+		f.mu.Unlock()
+		if ok {
+			return json.RawMessage(v), nil
+		}
 		if args[1] == "time-pos" {
 			return json.RawMessage(`600.5`), nil
 		}
@@ -419,6 +426,40 @@ func TestSeekPublishesThePosition(t *testing.T) {
 		case <-timeout:
 			t.Fatal("the new position was never published")
 		}
+	}
+}
+
+func TestRestartsVideoThatIsNotOnScreen(t *testing.T) {
+	defer func(d time.Duration) { videoShownWait = d }(videoShownWait)
+	videoShownWait = 0
+	h := newHarness(t)
+	h.mpv.mu.Lock()
+	h.mpv.props = map[string]string{"vo-configured": "true", "display-names": "[]", "vid": "1"}
+	h.mpv.mu.Unlock()
+	h.startPlaying()
+	h.eventually("video off", func() bool { c := h.mpv.find("set_property"); return c != nil && c[2] == "no" })
+	h.mpv.mu.Lock()
+	h.mpv.props["display-names"] = `["HDMI-A-1"]`
+	h.mpv.mu.Unlock()
+	h.eventually("video back", func() bool {
+		c := h.mpv.find("set_property")
+		v, ok := c[2].(json.RawMessage)
+		return ok && string(v) == "1"
+	})
+	n := func() (n int) {
+		h.mpv.mu.Lock()
+		defer h.mpv.mu.Unlock()
+		for _, c := range h.mpv.cmds {
+			if c[0] == "set_property" && c[1] == "vid" {
+				n++
+			}
+		}
+		return n
+	}
+	before := n()
+	time.Sleep(600 * time.Millisecond)
+	if after := n(); after != before {
+		t.Errorf("kept restarting video once it was on screen: %d then %d", before, after)
 	}
 }
 

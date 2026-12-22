@@ -122,6 +122,12 @@ type session struct {
 	skipped      map[int]bool
 	upNextFrom   float64 // position when the Up Next card appeared; 0 when hidden
 	upNextClosed bool
+
+	// Is the picture on screen? See checkVideoShown.
+	loadedAt   time.Time
+	shown      bool
+	vidResets  int
+	restoreVid json.RawMessage
 }
 
 func New(opts Options) *Player {
@@ -658,6 +664,7 @@ func (p *Player) onEvent(ev mpv.Event) {
 			return
 		}
 		s.loaded = true
+		s.loadedAt = p.opts.now()
 		s.pos = s.start
 		s.osdUntil = p.opts.now().Add(osdTimeout)
 		p.publishPlaying()
@@ -772,6 +779,64 @@ func (p *Player) playNext(auto bool) {
 
 // --- periodic work ---------------------------------------------------------
 
+// Sometimes sway never puts mpv's new window on screen: the sound plays over a
+// still "Starting…" screen. mpv can tell, as its window then isn't on any display.
+var (
+	videoShownWait = 1500 * time.Millisecond
+	videoWatchFor  = 15 * time.Second
+	maxVideoResets = 3
+)
+
+// checkVideoShown rebuilds mpv's video output when its picture isn't on screen.
+func (p *Player) checkVideoShown(s *session, now time.Time) {
+	c := p.conn()
+	if c == nil || s.shown {
+		return
+	}
+	ctx, cancel := p.cmdCtx()
+	defer cancel()
+	if s.restoreVid != nil {
+		_, _ = c.Command(ctx, "set_property", "vid", s.restoreVid)
+		s.restoreVid = nil
+		s.loadedAt = now
+		return
+	}
+	waited := now.Sub(s.loadedAt)
+	if waited < videoShownWait {
+		return
+	}
+	if waited > videoWatchFor {
+		s.shown = true // no video (music, say) or nothing to fix
+		return
+	}
+	var configured bool
+	if res, err := c.Command(ctx, "get_property", "vo-configured"); err != nil || json.Unmarshal(res, &configured) != nil || !configured {
+		return
+	}
+	var displays []string
+	if res, err := c.Command(ctx, "get_property", "display-names"); err != nil || json.Unmarshal(res, &displays) != nil || displays == nil {
+		return
+	}
+	if len(displays) > 0 {
+		s.shown = true
+		return
+	}
+	if s.vidResets >= maxVideoResets {
+		s.shown = true
+		p.opts.Log.Warn("the video still isn't on screen; giving up")
+		return
+	}
+	vid, err := c.Command(ctx, "get_property", "vid")
+	if err != nil {
+		return
+	}
+	s.vidResets++
+	p.opts.Log.Warn("the video isn't on screen; restarting mpv's video output")
+	if _, err := c.Command(ctx, "set_property", "vid", "no"); err == nil {
+		s.restoreVid = vid
+	}
+}
+
 func (p *Player) tick() {
 	s := p.s
 	if s == nil || !s.loaded {
@@ -792,6 +857,7 @@ func (p *Player) tick() {
 		}
 		cancel()
 	}
+	p.checkVideoShown(s, now)
 	if jumped {
 		// Seeks (from the remote, scrubbing or Home Assistant) are news to anyone following along.
 		p.publishPlaying()
