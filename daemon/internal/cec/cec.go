@@ -286,6 +286,12 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 	c.mu.Unlock()
 	c.queryTV()
 	_ = c.send(addrBroadcast, opRequestActive)
+	// A soundbar that's already on stays quiet; ask so the volume is known.
+	if c.send(addrAudio, opGiveAudioStatus) == nil {
+		c.mu.Lock()
+		c.audio = true
+		c.mu.Unlock()
+	}
 	nextPoll := time.Now().Add(pollEvery)
 	for ctx.Err() == nil {
 		c.mu.Lock()
@@ -729,20 +735,20 @@ func (c *Controller) Volume(key string) error {
 	if !ok {
 		return fmt.Errorf("cec: unknown volume key %q", key)
 	}
-	c.mu.Lock()
-	to := byte(addrTV)
-	if c.audio {
-		to = addrAudio
-	}
-	c.mu.Unlock()
+	// Try the soundbar even if it hasn't spoken yet; nobody acknowledging
+	// means there isn't one, so the TV gets the key instead.
+	to := byte(addrAudio)
 	err := c.send(to, opUserControlPressed, code)
-	if err != nil && to == addrAudio {
+	if err != nil {
 		to = addrTV
 		err = c.send(to, opUserControlPressed, code)
 	}
 	if err != nil {
 		return err
 	}
+	c.mu.Lock()
+	c.audio = c.audio || to == addrAudio
+	c.mu.Unlock()
 	_ = c.send(to, opUserControlRelease)
 	if to == addrAudio {
 		// Most soundbars report on their own; ask in case this one doesn't.

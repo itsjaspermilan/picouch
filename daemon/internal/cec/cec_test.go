@@ -3,6 +3,7 @@ package cec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -13,8 +14,9 @@ import (
 type fakeBus struct {
 	in chan []byte
 
-	mu   sync.Mutex
-	sent [][]byte
+	mu     sync.Mutex
+	sent   [][]byte
+	absent map[byte]bool // logical addresses that don't acknowledge
 }
 
 func (b *fakeBus) Adapter() string  { return "fake" }
@@ -26,6 +28,9 @@ func (b *fakeBus) Transmit(m []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sent = append(b.sent, append([]byte{4<<4 | m[0]&0xf}, m[1:]...))
+	if b.absent[m[0]&0xf] {
+		return errors.New("nack")
+	}
 	return nil
 }
 
@@ -142,7 +147,7 @@ func TestAnswersTheTV(t *testing.T) {
 	r.recv(0x04, 0x1a, 0x01)    // Give Deck Status
 	r.recv(0x04, 0x99)          // unknown: not supported
 	r.recv(0x0f, 0x99)          // broadcasts are never aborted
-	sent := r.bus.sentHex()[2:] // after the start-up power query and "who is on screen?"
+	sent := r.bus.sentHex()[3:] // after the start-up power, active source and audio status queries
 	want := []string{"409000", "408e00", "401b1a", "40009900"}
 	if !slices.Equal(sent, want) {
 		t.Errorf("sent %v, want %v", sent, want)
@@ -367,14 +372,19 @@ func TestLeavesTheInputAloneIfItWasNotShowingUs(t *testing.T) {
 
 func TestVolumeGoesToTheSoundbar(t *testing.T) {
 	r := newRig(t)
-	// No soundbar yet: the TV gets the keys.
+	// No soundbar answers: the TV gets the keys.
+	r.bus.mu.Lock()
+	r.bus.absent = map[byte]bool{addrAudio: true}
+	r.bus.mu.Unlock()
 	if err := r.c.Volume("volumeup"); err != nil {
 		t.Fatal(err)
 	}
 	r.eventually(t, "TV volume key", func() bool { return count(r.bus.sentHex(), "404441") == 1 })
 
-	r.recv(0x5f, 0x84, 0x20, 0x00, 0x05) // the soundbar announces itself
-	r.eventually(t, "audio status query", func() bool { return count(r.bus.sentHex(), "4571") == 1 })
+	// A soundbar that is on but hasn't said anything still gets them.
+	r.bus.mu.Lock()
+	r.bus.absent = nil
+	r.bus.mu.Unlock()
 	if err := r.c.Volume("mute"); err != nil {
 		t.Fatal(err)
 	}
