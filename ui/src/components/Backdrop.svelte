@@ -18,7 +18,9 @@
     return () => clearTimeout(t)
   })
 
-  function loaded(layer: Layer) {
+  async function loaded(layer: Layer, el: HTMLImageElement) {
+    // Decode first so the fade isn't spent waiting on a big image.
+    await el.decode().catch(() => {})
     layer.loaded = true
     // Drop older layers once the new one has faded in.
     setTimeout(() => (layers = layers.filter((l) => l.id >= layer.id)), 700)
@@ -27,7 +29,7 @@
 
 <div class="backdrop" style:--dim={dim}>
   {#each layers as layer (layer.id)}
-    <img class={{ loaded: layer.loaded }} src={layer.src} alt="" onload={() => loaded(layer)} />
+    <img class={{ loaded: layer.loaded }} src={layer.src} alt="" onload={(e) => loaded(layer, e.currentTarget as HTMLImageElement)} />
   {/each}
   <div class="shade"></div>
 </div>
@@ -46,14 +48,24 @@
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    transform: scale(1.03);
-    transition:
-      opacity 600ms var(--ease),
-      transform 1200ms var(--ease);
   }
+  /* Keyframes rather than a transition: a cached image can load before the browser
+     ever drew it hidden, and then a transition has nothing to fade from. */
   img.loaded {
     opacity: 1;
-    transform: none;
+    animation:
+      backdrop-fade 600ms var(--ease),
+      backdrop-settle 1200ms var(--ease);
+  }
+  @keyframes backdrop-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes backdrop-settle {
+    from {
+      transform: scale(1.03);
+    }
   }
   .shade {
     position: absolute;
