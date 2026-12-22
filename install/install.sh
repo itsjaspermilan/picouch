@@ -57,7 +57,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
 	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon \
-	pipewire pipewire-pulse wireplumber \
+	pipewire pipewire-pulse wireplumber rtkit \
 	fonts-inter fonts-jetbrains-mono fonts-noto-core fonts-noto-color-emoji >/dev/null
 
 log "Setting up user '$PICOUCH_USER'"
@@ -73,7 +73,27 @@ log "Installing picouchd"
 install -m 0755 "$BINARY" /usr/local/bin/picouchd
 
 log "Writing session config"
-install -d /etc/picouch
+install -d /etc/picouch /etc/wireplumber/wireplumber.conf.d
+WIREPLUMBER_CONF=/etc/wireplumber/wireplumber.conf.d/50-picouch-hdmi.conf
+old_audio=$(cat "$WIREPLUMBER_CONF" 2>/dev/null || true)
+cat >"$WIREPLUMBER_CONF" <<'EOF'
+# PiCouch: keep HDMI audio running. TVs and receivers take a moment to lock onto
+# a new audio signal, which cuts off the first second of every video.
+monitor.alsa.rules = [
+  {
+    matches = [ { node.name = "~alsa_output.*" } ]
+    actions = { update-props = { session.suspend-timeout-seconds = 0 } }
+  }
+]
+
+# The TV owns the volume; PiCouch sends full-scale audio.
+wireplumber.settings = {
+  device.routes.default-sink-volume = 1.0
+}
+EOF
+AUDIO_CHANGED=0
+[ "$old_audio" = "$(cat "$WIREPLUMBER_CONF")" ] || AUDIO_CHANGED=1
+
 write_session_file /etc/picouch/sway.conf <<'EOF'
 # PiCouch kiosk session. Managed by install.sh; local changes are overwritten.
 default_border none
@@ -175,6 +195,17 @@ chown "$PICOUCH_USER:" "$USER_HOME/.local" "$USER_HOME/.local/share" 2>/dev/null
 runuser -u "$PICOUCH_USER" -- mkdir -p "$USER_HOME/.local/share/picouch"
 
 log "Starting PiCouch"
+if loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
+	# Audio is installed while the user's session may already be running, which won't start
+	# PipeWire by itself. mpv must let go of the HDMI device for WirePlumber to pick it up.
+	systemctl --user -M "$PICOUCH_USER@" stop picouchd.service || true
+	systemctl --user -M "$PICOUCH_USER@" start pipewire.socket pipewire-pulse.socket || true
+	if [ "$AUDIO_CHANGED" = 1 ]; then
+		systemctl --user -M "$PICOUCH_USER@" restart wireplumber.service || true
+	else
+		systemctl --user -M "$PICOUCH_USER@" start wireplumber.service || true
+	fi
+fi
 if [ "$SESSION_CHANGED" = 1 ] || ! loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
 	# Stop the services first: they outlive sway and would keep the old session's environment.
 	# The new session starts them again.
