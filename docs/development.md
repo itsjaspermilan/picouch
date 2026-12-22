@@ -99,9 +99,10 @@ that `picouchd` starts and controls over `--remote-debugging-pipe` (no open port
   screen at yt.be/activate. "Sign out of YouTube" deletes that directory.
 - The browser identifies as Cobalt, YouTube's own TV runtime; that is what gets the
   current TV app with phone sign-in (older TV identities show "This device no longer
-  fully supports YouTube"). A small script catches YouTube exiting (`window.close()`,
-  or the `tizen` API, which it stubs): Back on its home screen calls back into
-  `picouchd`, which returns to the shell.
+  fully supports YouTube"). A small script catches leaving: Back in the sidebar of
+  YouTube's home screen (instead of YouTube's account switcher), or YouTube exiting
+  itself (`window.close()`, or the `tizen` API, which it stubs). Either calls back
+  into `picouchd`, which returns to the shell.
 - The window lives on its own sway workspace (`youtube`); the shell is on workspace `1`.
   Leaving YouTube pauses any video and keeps the browser running, so reopening is
   instant. Switching profile closes it.

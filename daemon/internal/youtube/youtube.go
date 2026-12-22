@@ -39,10 +39,10 @@ const (
 	exitTimeout = 10 * time.Second
 )
 
-// tizenShim catches YouTube leaving: Cobalt builds call window.close() and
-// Tizen builds call tizen.application.getCurrentApplication().hide() when Back
-// is pressed on its home screen; that is our cue to return to PiCouch.
-// Everything else on the stubbed Tizen API is a no-op.
+// tizenShim catches YouTube leaving: Back in the home screen's sidebar, or
+// YouTube itself exiting (Cobalt builds call window.close(), Tizen builds
+// tizen.application.getCurrentApplication().hide()). That is our cue to return
+// to PiCouch. Everything else on the stubbed Tizen API is a no-op.
 const tizenShim = `(() => {
   if (window.top !== window) return;
   const leave = () => { try { window.` + exitBinding + `(''); } catch (e) {} };
@@ -59,6 +59,17 @@ const tizenShim = `(() => {
     configurable: true,
   });
   window.close = leave;
+  // Back in the sidebar of YouTube's home screen would open its account
+  // switcher; on a TV box Back there means "leave YouTube".
+  const isBack = (e) => e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack' || e.keyCode === 10009;
+  window.addEventListener('keydown', (e) => {
+    if (!isBack(e) || !/^#\/?(\?|$)/.test(location.hash)) return;
+    const el = document.activeElement;
+    if (!el || !el.closest('ytlr-guide-response')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    leave();
+  }, true);
 })();`
 
 // WindowManager switches what the TV shows.
