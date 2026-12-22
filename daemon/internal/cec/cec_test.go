@@ -139,10 +139,11 @@ func TestAnswersTheTV(t *testing.T) {
 	r := newRig(t)
 	r.recv(0x04, opGivePowerStatus)
 	r.recv(0x04, opMenuRequest, 0x02)
-	r.recv(0x04, 0x1a, 0x01) // Give Deck Status: not supported
-	r.recv(0x0f, 0x1a, 0x01) // broadcasts are never aborted
+	r.recv(0x04, 0x1a, 0x01)    // Give Deck Status
+	r.recv(0x04, 0x99)          // unknown: not supported
+	r.recv(0x0f, 0x99)          // broadcasts are never aborted
 	sent := r.bus.sentHex()[2:] // after the start-up power query and "who is on screen?"
-	want := []string{"409000", "408e00", "40001a00"}
+	want := []string{"409000", "408e00", "401b1a", "40009900"}
 	if !slices.Equal(sent, want) {
 		t.Errorf("sent %v, want %v", sent, want)
 	}
@@ -284,19 +285,42 @@ func count(list []string, s string) int {
 }
 
 func TestTakesItsInputBackWhenTheTVWakes(t *testing.T) {
+	defer func(d time.Duration) { stirredQuiet = d }(stirredQuiet)
+	stirredQuiet = 200 * time.Millisecond
 	r := newRig(t)
 	r.recv(0x0f, opSetStreamPath, 0x11, 0x00) // watching PiCouch
 	r.recv(0x0f, opStandby)
+	// The soundbar going off with the TV, and the TV itself, are not a wake.
+	r.recv(0x5f, 0x72, 0x00)
+	r.recv(0x04, 0x1a, 0x01)
+	time.Sleep(3 * stirredPollEvery)
+	if n := count(r.bus.sentHex(), "4f821100"); n != 1 {
+		t.Fatalf("claimed the input while the TV went off: %v", r.bus.sentHex())
+	}
+	time.Sleep(stirredQuiet)
 	polls := count(r.bus.sentHex(), "408f")
-	// The TV says nothing when it wakes; its soundbar coming on prompts a check.
+	// The TV says nothing when it wakes; its soundbar coming on prompts a check,
+	// and PiCouch claims the input even before the TV says it is on.
 	r.recv(0x5f, 0x72, 0x01)
 	r.eventually(t, "power query", func() bool { return count(r.bus.sentHex(), "408f") > polls })
+	r.eventually(t, "early claim", func() bool { return count(r.bus.sentHex(), "4f821100") >= 2 })
 	r.recv(0x04, opReportPowerStatus, 0x00)
-	if st := r.c.State(); !st.Active || st.TV != "on" {
+	if st := r.c.State(); !st.Active || st.TV != "on" || st.Remote != "waking" {
 		t.Errorf("after waking: %+v", st)
 	}
-	if n := count(r.bus.sentHex(), "4f821100"); n != 2 {
-		t.Errorf("announced active source %d times, want 2 (stream path, wake): %v", n, r.bus.sentHex())
+	// The TV rescans PiCouch; shortly after, its remote works.
+	r.recv(0x04, 0x1a, 0x01)
+	r.eventually(t, "remote ready", func() bool { return r.c.State().Remote == "ready" })
+	// Once the TV is on, the claiming stops.
+	n := count(r.bus.sentHex(), "4f821100")
+	time.Sleep(3 * stirredPollEvery)
+	r.recv(0x0f)
+	if m := count(r.bus.sentHex(), "4f821100"); m != n {
+		t.Errorf("kept claiming the input after the TV came on: %d then %d", n, m)
+	}
+	r.recv(0x0f, opStandby)
+	if st := r.c.State(); st.Remote != "" {
+		t.Errorf("remote state survived standby: %+v", st)
 	}
 }
 

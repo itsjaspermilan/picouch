@@ -31,6 +31,10 @@ const (
 	opGivePowerStatus    = 0x8f
 	opReportPowerStatus  = 0x90
 	opInactiveSource     = 0x9d
+	opGiveDeckStatus     = 0x1a
+	opDeckStatus         = 0x1b
+
+	deckStop = 0x1a
 
 	addrTV        = 0x0
 	addrBroadcast = 0xf
@@ -89,13 +93,26 @@ const (
 	// While the TV sleeps, ask often: it says nothing when it wakes, and the
 	// remote only reaches us once we claim its input again.
 	standbyPollEvery = 2 * time.Second
-	wakeRetries      = 2
-	retryEvery       = 30 * time.Second
+	// Once something stirs (the soundbar coming on), ask faster and keep claiming
+	// the input, so the TV forwards the remote the moment it can.
+	stirredPollEvery = 500 * time.Millisecond
+	stirredFor       = 15 * time.Second
+	// After the TV comes on it rescans PiCouch before it sends the remote's
+	// buttons. Its last question is Give Deck Status: ready remoteSettle after
+	// that, or remoteWaitMax after the TV came on if it doesn't ask.
+	remoteSettle  = 300 * time.Millisecond
+	remoteWaitMax = 2 * time.Second
+	wakeRetries   = 2
+	retryEvery    = 30 * time.Second
 )
 
 // probeWait is how long PiCouch waits for an answer to its start-up "who is on
 // screen?" before assuming it is itself. A variable so tests can shorten it.
 var probeWait = 3 * time.Second
+
+// stirredQuiet: right after standby the soundbar says it is going off too,
+// which is not a wake. A variable so tests can shorten it.
+var stirredQuiet = 5 * time.Second
 
 // bus is a CEC adapter; tests replace it.
 type bus interface {
@@ -131,6 +148,9 @@ type State struct {
 	TV string `json:"tv"`
 	// Active is true while the TV shows PiCouch's input.
 	Active bool `json:"active"`
+	// Remote is "waking" from the TV coming on until it forwards its remote to
+	// PiCouch, then "ready"; empty otherwise.
+	Remote string `json:"remote,omitempty"`
 }
 
 type Controller struct {
@@ -161,6 +181,11 @@ type Controller struct {
 	// input back when the TV wakes. pollSoon asks the TV's power right away.
 	resume   bool
 	pollSoon bool
+	stirred  time.Time // until when the bus is busy with the TV waking
+	asleepAt time.Time // when the TV went to standby
+
+	remote      string // see State.Remote
+	remoteTimer *time.Timer
 	// probing: at start-up PiCouch asked who is on screen; if nobody answers
 	// by probeUntil while the TV is on, the answer is probably PiCouch itself.
 	probing    bool
@@ -247,7 +272,13 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 	_ = c.send(addrBroadcast, opRequestActive)
 	nextPoll := time.Now().Add(pollEvery)
 	for ctx.Err() == nil {
-		m, err := b.Receive(1000)
+		c.mu.Lock()
+		wait := uint32(1000)
+		if time.Now().Before(c.stirred) {
+			wait = 100
+		}
+		c.mu.Unlock()
+		m, err := b.Receive(wait)
 		switch {
 		case errors.Is(err, errTimeout):
 		case err != nil:
@@ -288,8 +319,12 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 		c.mu.Unlock()
 		c.mu.Lock()
 		every := pollEvery
+		claim := false
 		if c.tv == "standby" {
 			every = standbyPollEvery
+			if time.Now().Before(c.stirred) {
+				every, claim = stirredPollEvery, c.resume
+			}
 		}
 		soon := c.pollSoon
 		c.pollSoon = false
@@ -297,6 +332,10 @@ func (c *Controller) serve(ctx context.Context, b bus) {
 		if soon || time.Now().After(nextPoll) || time.Until(nextPoll) > every {
 			nextPoll = time.Now().Add(every)
 			c.queryTV()
+			if claim {
+				// The TV ignores this until it is up, but then it hears it right away.
+				c.announce()
+			}
 		}
 	}
 }
@@ -324,11 +363,17 @@ func (c *Controller) handle(m []byte) {
 		c.mu.Lock()
 		if c.tv == "standby" {
 			c.pollSoon = true
+			// Only other devices count: the TV talking is it answering our claims,
+			// which would otherwise keep the claiming going all night.
+			if c.resume && from != addrTV && time.Since(c.asleepAt) > stirredQuiet {
+				c.stirred = time.Now().Add(stirredFor)
+			}
 		}
 		c.mu.Unlock()
 	}
 	switch op {
 	case opUserControlPressed:
+		c.remoteReady()
 		if len(args) > 0 {
 			// The TV only sends its remote's buttons to the input it is showing.
 			yes := true
@@ -339,6 +384,14 @@ func (c *Controller) handle(m []byte) {
 		c.release()
 	case opGivePowerStatus:
 		_ = c.send(from, opReportPowerStatus, 0x00)
+	case opGiveDeckStatus:
+		c.mu.Lock()
+		if c.remote == "waking" {
+			c.armRemoteLocked(remoteSettle)
+		}
+		c.mu.Unlock()
+		// Samsung TVs ask right after taking us back; a real answer beats Feature Abort.
+		_ = c.send(from, opDeckStatus, deckStop)
 	case opMenuRequest:
 		// Some TVs only forward remote buttons once the device says its menu is active.
 		_ = c.send(from, opMenuStatus, 0x00)
@@ -432,9 +485,24 @@ func (c *Controller) setTV(tv string, active *bool) {
 		active = &yes
 	}
 	changed := c.tv != tv
+	if tv == "standby" && c.tv != "standby" {
+		c.asleepAt = time.Now()
+		c.stirred = time.Time{}
+	}
 	c.tv = tv
 	if active != nil && *active != c.active {
 		c.active = *active
+		changed = true
+	}
+	switch {
+	case tv != "on":
+		if c.remote != "" {
+			c.setRemoteLocked("")
+			changed = true
+		}
+	case reclaim:
+		c.setRemoteLocked("waking")
+		c.armRemoteLocked(remoteWaitMax)
 		changed = true
 	}
 	if changed {
@@ -443,6 +511,31 @@ func (c *Controller) setTV(tv string, active *bool) {
 	c.mu.Unlock()
 	if reclaim {
 		c.announce()
+	}
+}
+
+func (c *Controller) setRemoteLocked(r string) {
+	c.remote = r
+	if c.remoteTimer != nil {
+		c.remoteTimer.Stop()
+		c.remoteTimer = nil
+	}
+}
+
+func (c *Controller) armRemoteLocked(d time.Duration) {
+	if c.remoteTimer != nil {
+		c.remoteTimer.Stop()
+	}
+	c.remoteTimer = time.AfterFunc(d, c.remoteReady)
+}
+
+// remoteReady: the TV now sends its remote's buttons to PiCouch.
+func (c *Controller) remoteReady() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.remote == "waking" {
+		c.setRemoteLocked("ready")
+		c.publishLocked()
 	}
 }
 
@@ -656,7 +749,7 @@ func (c *Controller) State() State {
 }
 
 func (c *Controller) stateLocked() State {
-	st := State{Available: c.b != nil, TV: c.tv, Active: c.active}
+	st := State{Available: c.b != nil, TV: c.tv, Active: c.active, Remote: c.remote}
 	if c.b != nil {
 		st.Adapter = c.b.Adapter()
 		if c.pa != 0xffff {

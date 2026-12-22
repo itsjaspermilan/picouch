@@ -10,6 +10,7 @@
   import { session } from './lib/session.svelte'
   import { play, soundsWhen, warmUpSounds } from './lib/sound'
   import { toast } from './lib/toast.svelte'
+  import RemoteStatus from './components/RemoteStatus.svelte'
   import Toast from './components/Toast.svelte'
   import Home from './screens/Home.svelte'
   import Profiles from './screens/Profiles.svelte'
@@ -133,6 +134,7 @@
 {/each}
 
 <Toast />
+<RemoteStatus />
 
 <style>
   .splash {
