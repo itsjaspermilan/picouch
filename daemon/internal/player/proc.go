@@ -72,6 +72,9 @@ func launchMPV(ctx context.Context, path, runtimeDir string, log *slog.Logger) (
 		"--fullscreen", "--wayland-app-id=picouch-player", "--title=PiCouch",
 		"--osc=no", "--osd-level=0", "--osd-bar=no", "--osd-on-seek=no",
 		"--keep-open=no", "--hwdec=auto-safe",
+		// The Pi decodes 10-bit HEVC into Broadcom's SAND layout, which only its
+		// OpenGL (EGL) driver can import; with Vulkan those videos are a blank screen.
+		"--gpu-api=opengl",
 		"--cache=yes", "--demuxer-max-bytes=200MiB", "--demuxer-max-back-bytes=50MiB",
 		"--network-timeout=30", "--hr-seek=yes",
 		"--cursor-autohide=always", "--audio-display=no", "--ytdl=no",
