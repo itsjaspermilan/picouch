@@ -99,45 +99,27 @@ data:
 
 ## Dashboard card
 
-A now-playing card with a d-pad underneath, using only built-in cards:
+The integration comes with a remote card, loaded on every dashboard
+automatically. It works like the Apple TV remote:
+
+- a big touchpad: swipe to move (a long swipe moves several times), tap to select
+- Back, Home and Play/Pause buttons below, and TV power in the corner
+- what's playing along the top
+
+In the Home Assistant app on a phone, swipes and taps vibrate lightly.
+Add it with **Edit dashboard → Add card → PiCouch remote**, or in YAML:
 
 ```yaml
 type: vertical-stack
 cards:
   - type: media-control
     entity: media_player.picouch
-  - type: grid
-    columns: 3
-    square: false
-    cards:
-      - type: button
-        icon: mdi:home
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: home } }
-      - type: button
-        icon: mdi:chevron-up
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: up } }
-      - type: button
-        icon: mdi:arrow-u-left-top
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: back } }
-      - type: button
-        icon: mdi:chevron-left
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: left } }
-      - type: button
-        icon: mdi:circle-medium
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: select } }
-      - type: button
-        icon: mdi:chevron-right
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: right } }
-      - type: button
-        icon: mdi:youtube
-        tap_action: { action: perform-action, perform_action: media_player.select_source, target: { entity_id: media_player.picouch }, data: { source: YouTube } }
-      - type: button
-        icon: mdi:chevron-down
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: down } }
-      - type: button
-        icon: mdi:play-pause
-        tap_action: { action: perform-action, perform_action: remote.send_command, target: { entity_id: remote.picouch }, data: { command: playpause } }
+  - type: custom:picouch-remote-card
+    entity: remote.picouch
 ```
+
+`media_player` is optional; by default the card uses the media player with the
+same name as the remote.
 
 Replace `picouch` with your entity names; you can see them on the device page.
 

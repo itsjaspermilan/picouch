@@ -112,3 +112,14 @@ async def test_unload(hass: HomeAssistant, client, entry) -> None:
     await setup(hass, entry)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_serves_the_remote_card(hass: HomeAssistant, hass_client, client, entry) -> None:
+    from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+
+    await setup(hass, entry)
+    urls = [u for u in hass.data[DATA_EXTRA_MODULE_URL].urls if u.startswith("/picouch/")]
+    assert len(urls) == 1
+    res = await (await hass_client()).get(urls[0])
+    assert res.status == 200
+    assert "picouch-remote-card" in await res.text()
