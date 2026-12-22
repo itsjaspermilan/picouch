@@ -97,10 +97,11 @@ that `picouchd` starts and controls over `--remote-debugging-pipe` (no open port
 - Each profile has its own browser data in `~/.local/share/picouch/youtube/<profile id>`,
   so everyone keeps their own Google account and Premium. Sign in with the code on
   screen at yt.be/activate. "Sign out of YouTube" deletes that directory.
-- The browser identifies as a Samsung Tizen TV; that is what gets the full TV app
-  with phone sign-in. A small script stubs the `tizen` API: when YouTube wants to
-  exit (Back on its account screen) it calls back into `picouchd`, which returns to
-  the shell.
+- The browser identifies as Cobalt, YouTube's own TV runtime; that is what gets the
+  current TV app with phone sign-in (older TV identities show "This device no longer
+  fully supports YouTube"). A small script catches YouTube exiting (`window.close()`,
+  or the `tizen` API, which it stubs): Back on its home screen calls back into
+  `picouchd`, which returns to the shell.
 - The window lives on its own sway workspace (`youtube`); the shell is on workspace `1`.
   Leaving YouTube pauses any video and keeps the browser running, so reopening is
   instant. Switching profile closes it.

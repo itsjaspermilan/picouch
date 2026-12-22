@@ -26,9 +26,11 @@ const (
 	AppID          = "picouch-youtube"
 
 	homeURL = "https://www.youtube.com/tv"
-	// youtube.com/tv only serves its TV interface to TVs. A Samsung (Tizen) TV
-	// gets the full app, phone sign-in and playback without Widevine.
-	userAgent = "Mozilla/5.0 (Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/6.5 Chrome/85.0.4183.93 TV Safari/537.36"
+	// youtube.com/tv only serves its TV interface to TVs. Cobalt (YouTube's own
+	// TV runtime) gets the full current app, phone sign-in and playback without
+	// Widevine; older TV identities (e.g. Tizen 6.5) get "This device no longer
+	// fully supports YouTube".
+	userAgent = "Mozilla/5.0 (X11; Linux aarch64) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
 
 	exitBinding = "picouchExit"
 	// readyTimeout caps how long the TV keeps showing the shell while YouTube loads.
@@ -37,9 +39,10 @@ const (
 	exitTimeout = 10 * time.Second
 )
 
-// tizenShim stands in for the Tizen web API. YouTube calls
-// tizen.application.getCurrentApplication().hide() when Back is pressed on its
-// home screen; that is our cue to return to PiCouch. Everything else is a no-op.
+// tizenShim catches YouTube leaving: Cobalt builds call window.close() and
+// Tizen builds call tizen.application.getCurrentApplication().hide() when Back
+// is pressed on its home screen; that is our cue to return to PiCouch.
+// Everything else on the stubbed Tizen API is a no-op.
 const tizenShim = `(() => {
   if (window.top !== window) return;
   const leave = () => { try { window.` + exitBinding + `(''); } catch (e) {} };
