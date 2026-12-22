@@ -181,8 +181,9 @@ write_session_file /etc/greetd/config.toml <<EOF
 vt = 7
 
 # The kiosk session is the default session, so greetd relaunches it whenever it exits.
+# sway logs to the journal (journalctl -t sway); touch /etc/picouch/debug for detail.
 [default_session]
-command = "${SESSION_ENV}sway --config /etc/picouch/sway.conf"
+command = "sh -c 'exec systemd-cat -t sway ${SESSION_ENV}sway \$(test -e /etc/picouch/debug && echo -d) --config /etc/picouch/sway.conf'"
 user = "$PICOUCH_USER"
 EOF
 systemctl set-default graphical.target >/dev/null

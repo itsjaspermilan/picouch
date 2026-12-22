@@ -82,6 +82,13 @@ func launchMPV(ctx context.Context, path, runtimeDir string, log *slog.Logger) (
 	if extra := "/etc/picouch/mpv.conf"; fileExists(extra) {
 		args = append(args, "--include="+extra)
 	}
+	if fileExists(debugFlag) {
+		if logFile, err := debugLogFile(); err == nil {
+			args = append(args, "--log-file="+logFile)
+		} else {
+			log.Warn("no mpv debug log", "err", err)
+		}
+	}
 	cmd := exec.Command(path, args...)
 	cmd.Stdout = io.Discard
 	stderr, err := cmd.StderrPipe()
@@ -149,6 +156,24 @@ func logLines(r io.Reader, log *slog.Logger) {
 			log.Warn("mpv", "msg", line)
 		}
 	}
+}
+
+// debugFlag turns on detailed logs: mpv's in ~/.local/state/picouch, sway's in the journal.
+const debugFlag = "/etc/picouch/debug"
+
+// debugLogFile returns where a new mpv writes its log, keeping the previous one.
+func debugLogFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".local", "state", "picouch")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "mpv.log")
+	_ = os.Rename(path, path+".1")
+	return path, nil
 }
 
 func fileExists(path string) bool {

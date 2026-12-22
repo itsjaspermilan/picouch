@@ -831,7 +831,10 @@ func (p *Player) checkVideoShown(s *session, now time.Time) {
 		return
 	}
 	s.vidResets++
-	p.opts.Log.Warn("the video isn't on screen; restarting mpv's video output")
+	p.opts.Log.Warn("the video isn't on screen; restarting mpv's video output",
+		"mpv", p.videoDiagnostics(ctx, c))
+	_, _ = c.Command(ctx, "print-text", "PICOUCH: video not on screen; resetting vid")
+	go logSwayTree(p.opts.Log)
 	if _, err := c.Command(ctx, "set_property", "vid", "no"); err == nil {
 		s.restoreVid = vid
 	}
