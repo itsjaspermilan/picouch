@@ -89,3 +89,24 @@ needs to have been imported into Seerr (or Seerr must allow new Jellyfin sign-in
 - Requests are real: Seerr hands them to Radarr/Sonarr. Test the request flow against
   a test Seerr, not your own.
 
+## YouTube
+
+The YouTube tab opens YouTube's TV app (`youtube.com/tv`) in a separate Chromium
+that `picouchd` starts and controls over `--remote-debugging-pipe` (no open port).
+
+- Each profile has its own browser data in `~/.local/share/picouch/youtube/<profile id>`,
+  so everyone keeps their own Google account and Premium. Sign in with the code on
+  screen at yt.be/activate. "Sign out of YouTube" deletes that directory.
+- The browser identifies as a Samsung Tizen TV; that is what gets the full TV app
+  with phone sign-in. A small script stubs the `tizen` API: when YouTube wants to
+  exit (Back on its account screen) it calls back into `picouchd`, which returns to
+  the shell.
+- The window lives on its own sway workspace (`youtube`); the shell is on workspace `1`.
+  Leaving YouTube pauses any video and keeps the browser running, so reopening is
+  instant. Switching profile closes it.
+- While YouTube is showing, remote keys go to it as key events (arrows, Enter, Escape,
+  media keys). `home` always returns to the shell; the Home key on a keyboard does too.
+- `GET /api/youtube` shows the state; `POST /api/youtube/open` and `/hide` work
+  without the UI. Use `picouchd --browser` to pick another Chromium binary.
+- Paid movies and other DRM content need Widevine, which Debian's Chromium doesn't
+  ship. Raspberry Pi OS has it (`libwidevinecdm0`).

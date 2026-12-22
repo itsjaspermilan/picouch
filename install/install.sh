@@ -73,6 +73,10 @@ focus_follows_mouse no
 seat * hide_cursor 1000
 output * bg #0b0d12 solid_color
 for_window [app_id=".*"] fullscreen enable
+# YouTube lives on its own workspace; picouchd switches to it once it has loaded.
+for_window [app_id="^picouch-youtube$"] move container to workspace youtube
+# A keyboard's Home key always comes back to PiCouch, even from inside YouTube.
+bindsym --no-repeat Home exec curl -sf -m 2 -X POST -d '{"key":"home"}' http://127.0.0.1:8099/api/input
 
 exec systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP
 exec systemctl --user start picouch-session.target
@@ -143,6 +147,12 @@ runuser -u "$PICOUCH_USER" -- mkdir -p "$USER_HOME/.local/share/picouch"
 
 log "Starting PiCouch"
 if [ "$SESSION_CHANGED" = 1 ] || ! loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
+	# Stop the services first: they outlive sway and would keep the old session's environment.
+	# The new session starts them again.
+	if loginctl show-user "$PICOUCH_USER" >/dev/null 2>&1; then
+		systemctl --user -M "$PICOUCH_USER@" daemon-reload || true
+		systemctl --user -M "$PICOUCH_USER@" stop picouchd.service picouch-shell.service || true
+	fi
 	systemctl restart greetd
 else
 	# Only units or binaries changed: restart the services inside the running session.

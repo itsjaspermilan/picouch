@@ -9,6 +9,7 @@
   import LibraryGrid from '../components/LibraryGrid.svelte'
   import SearchPanel from '../components/SearchPanel.svelte'
   import TopBar, { type Tab } from '../components/TopBar.svelte'
+  import YouTubePanel from '../components/YouTubePanel.svelte'
   import Profiles from './Profiles.svelte'
 
   const tabs: Tab[] = [
@@ -22,7 +23,6 @@
   ]
   const comingSoon: Record<string, string> = {
     live: 'Channels and the TV guide from Jellyfin Live TV.',
-    youtube: 'YouTube with everyone’s own account and Premium.',
   }
 
   let active = $state('home')
@@ -70,6 +70,8 @@
       <DiscoverFeed />
     {:else if active === 'search'}
       <SearchPanel />
+    {:else if active === 'youtube'}
+      <YouTubePanel />
     {:else}
       <div class="soon">
         <h1>{tabs.find((t) => t.id === active)?.label}</h1>
@@ -104,6 +106,7 @@
   }
   .soon {
     height: 100%;
+    box-sizing: border-box;
     padding: 0 var(--safe-x) var(--safe-y);
     display: flex;
     flex-direction: column;

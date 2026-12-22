@@ -256,6 +256,9 @@ func (s *Server) activateProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save settings")
 		return
 	}
+	if s.YouTube != nil {
+		go s.YouTube.CloseUnless(id)
+	}
 	writeJSON(w, http.StatusOK, profileSummary{ID: id, Name: p.Name, HasImage: true, SignedIn: true})
 }
 
@@ -277,6 +280,9 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not save settings")
 		return
+	}
+	if s.YouTube != nil && s.YouTube.State().Profile == id {
+		go s.YouTube.CloseUnless("")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

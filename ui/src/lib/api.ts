@@ -18,6 +18,13 @@ export interface Status {
   activeProfile: Profile | null
 }
 
+export interface YouTubeState {
+  running: boolean
+  visible: boolean
+  loading: boolean
+  profile?: string
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -46,6 +53,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   status: () => request<Status>('GET', '/api/status'),
+  youtube: () => request<YouTubeState>('GET', '/api/youtube'),
+  openYouTube: () => request<YouTubeState>('POST', '/api/youtube/open'),
+  signOutYouTube: () => request<void>('DELETE', '/api/youtube/account'),
   discover: () => request<Server[]>('GET', '/api/setup/discover'),
   setServer: (address: string) => request<Server>('POST', '/api/setup/server', { address }),
   forgetServer: () => request<void>('DELETE', '/api/setup/server'),

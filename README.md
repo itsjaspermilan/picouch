@@ -7,7 +7,7 @@ screen, one remote and one set of profiles across your
 [Jellyfin](https://jellyfin.org) library, [Seerr](https://github.com/seerr-team/seerr)
 requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 
-> **Status:** early development (milestone 4: playback and Seerr discovery work). Not ready for daily use yet.
+> **Status:** early development (milestone 6: playback, Seerr discovery and YouTube work). Not ready for daily use yet.
 
 ## Goals
 
@@ -17,6 +17,8 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
   trickplay thumbnails and hardware HEVC playback.
 - **Profiles that follow you.** Picking a profile switches Jellyfin, Seerr and YouTube at once.
 - **Requests built in.** A Discover tab to browse what's trending, moods, genres, studios and decades — or roll the dice — and request anything missing via Seerr. Search covers your library and everything you could request.
+- **YouTube, signed in per person.** YouTube's TV app with each profile's own Google
+  account (and Premium). Sign in once from your phone; Home brings you back.
 - **Plays nicely with your home.** HDMI-CEC power and TV remote control, plus a
   Home Assistant integration.
 - **Open and hackable.** GPL-3.0, plain Debian underneath, and a system page that

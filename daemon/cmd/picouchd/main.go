@@ -19,6 +19,7 @@ import (
 	"github.com/itsjaspermilan/picouch/daemon/internal/player"
 	"github.com/itsjaspermilan/picouch/daemon/internal/server"
 	"github.com/itsjaspermilan/picouch/daemon/internal/web"
+	"github.com/itsjaspermilan/picouch/daemon/internal/youtube"
 )
 
 // Set at build time with -ldflags "-X main.version=...".
@@ -28,6 +29,7 @@ func main() {
 	listen := flag.String("listen", ":8099", "HTTP listen address")
 	statePath := flag.String("state", defaultStatePath(), "path of the state file (holds access tokens)")
 	mpvPath := flag.String("mpv", "mpv", "path of the mpv binary used for playback")
+	browserPath := flag.String("browser", "chromium", "path of the Chromium binary used for YouTube")
 	allowRemote := flag.Bool("allow-remote", false, "expose the full API to the network (development only)")
 	flag.Parse()
 
@@ -56,6 +58,16 @@ func main() {
 		Log:        slog.Default(),
 	})
 	api.Player = pl
+	yt := youtube.New(youtube.Options{
+		Browser: *browserPath,
+		DataDir: filepath.Join(filepath.Dir(*statePath), "youtube"),
+		Hub:     hub,
+		WM:      youtube.Sway{},
+		Log:     slog.Default(),
+	})
+	api.YouTube = yt
+	// If the daemon restarted while YouTube was up, its window is gone: bring the shell back.
+	_ = youtube.Sway{}.ShowWorkspace(youtube.ShellWorkspace)
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           api.Handler(),
@@ -82,6 +94,7 @@ func main() {
 		slog.Error("server failed", "err", err)
 		os.Exit(1)
 	}
+	yt.Close()
 	select {
 	case <-playerDone:
 	case <-time.After(5 * time.Second):

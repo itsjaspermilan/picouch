@@ -26,6 +26,8 @@ type Options struct {
 	AllowRemote bool
 	// Player plays video; nil disables playback.
 	Player Player
+	// YouTube runs the YouTube app; nil disables it.
+	YouTube YouTube
 }
 
 type Server struct {
@@ -100,6 +102,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/player/play", s.playerPlay)
 	mux.HandleFunc("POST /api/player/stop", s.playerStop)
 	mux.HandleFunc("POST /api/player/key", s.playerKey)
+
+	mux.HandleFunc("GET /api/youtube", s.youtubeState)
+	mux.HandleFunc("POST /api/youtube/open", s.youtubeOpen)
+	mux.HandleFunc("POST /api/youtube/hide", s.youtubeHide)
+	mux.HandleFunc("DELETE /api/youtube/account", s.youtubeSignOut)
 
 	mux.Handle("GET /", http.FileServerFS(s.UI))
 	return s.guardRemote(mux)

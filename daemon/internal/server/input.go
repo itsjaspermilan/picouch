@@ -27,9 +27,18 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// While a video is up, the remote drives the player rather than the shell.
-	if s.Player != nil && s.Player.Active() {
+	switch {
+	case s.Player != nil && s.Player.Active():
 		s.Player.Key(req.Key)
-	} else {
+	case s.YouTube != nil && s.YouTube.Visible():
+		// Home always comes back to PiCouch; everything else belongs to YouTube.
+		if req.Key == "home" {
+			s.YouTube.Hide()
+			s.Hub.Publish(events.Event{Type: "input", Key: req.Key})
+		} else {
+			s.YouTube.Key(req.Key)
+		}
+	default:
 		s.Hub.Publish(events.Event{Type: "input", Key: req.Key})
 	}
 	w.WriteHeader(http.StatusNoContent)
