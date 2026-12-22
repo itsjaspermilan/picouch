@@ -92,7 +92,7 @@ func TestRenderEscapesTextAndHidesWhenIdle(t *testing.T) {
 	if ass, _ := render(view{Now: time.Now()}); ass != "" {
 		t.Errorf("idle OSD drew %q", ass)
 	}
-	ass, _ := render(view{Title: `Who's {there}\N?`, ShowBar: true, Pos: 61, Dur: 3725, Now: time.Date(2025, 1, 1, 20, 0, 0, 0, time.UTC)})
+	ass, _ := render(view{Title: `Who's {there}\N?`, Bar: 1, Pos: 61, Dur: 3725, Now: time.Date(2025, 1, 1, 20, 0, 0, 0, time.UTC)})
 	if strings.Contains(ass, "{there}") || !strings.Contains(ass, `\{there\}`) || strings.Contains(ass, `}Who's {there}\N`) {
 		t.Errorf("title not escaped:\n%s", ass)
 	}
@@ -102,7 +102,7 @@ func TestRenderEscapesTextAndHidesWhenIdle(t *testing.T) {
 		}
 	}
 	// The progress bar takes the profile's theme colour.
-	ass, _ = render(view{ShowBar: true, Pos: 61, Dur: 3725, Now: time.Now(), Accent: "#4c9dff"})
+	ass, _ = render(view{Bar: 1, Pos: 61, Dur: 3725, Now: time.Now(), Accent: "#4c9dff"})
 	if !strings.Contains(ass, assColor("#4c9dff")) || strings.Contains(ass, assColor(colorAccent)) {
 		t.Error("OSD ignores the profile's accent")
 	}
@@ -241,11 +241,11 @@ func (fs *fakeServer) last() (string, map[string]any) {
 }
 
 type harness struct {
-	t   *testing.T
-	p   *Player
-	mpv *fakeMPV
-	jf  *fakeServer
-	hub <-chan events.Event
+	t        *testing.T
+	p        *Player
+	mpv      *fakeMPV
+	jf       *fakeServer
+	hub      <-chan events.Event
 	settings *fakeSettings
 }
 
@@ -626,7 +626,7 @@ func TestControlRowOpensPanels(t *testing.T) {
 	if got := strings.Join(labels(v.Panel.Items), ","); got != "Off,eng,Size,Timing" {
 		t.Errorf("subtitle items %s", got)
 	}
-	if v.ShowBar || v.Controls != nil {
+	if v.ShowBar || v.Control >= 0 {
 		t.Error("the bar stays up behind the panel")
 	}
 

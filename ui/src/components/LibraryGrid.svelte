@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cascade } from '../lib/motion'
   import { untrack } from 'svelte'
   import { keep, library, type BrowseKind, type BrowseSort, type Item } from '../lib/api'
   import { focusable } from '../lib/focus'
@@ -92,7 +93,7 @@
     {:else if !items.length}
       <p class="empty">Nothing here{unwatched ? ' you haven’t watched' : ''}.</p>
     {:else}
-      <div class="grid" data-focus-group>
+      <div class="grid" data-focus-group {@attach cascade}>
         {#each items as it, i (it.id)}
           <Card item={it} width={210} onselect={openItem} onfocus={() => focused(i)} />
         {/each}

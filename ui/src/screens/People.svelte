@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cascade } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
   import { img, keep, library, type Item, type Person } from '../lib/api'
   import { openItem } from '../lib/open'
@@ -34,7 +35,7 @@
   {:else if error}
     <p class="error">{error}</p>
   {:else}
-    <div class="grid" data-focus-group>
+    <div class="grid" data-focus-group {@attach cascade}>
       {#each items as it (it.id)}
         <Card item={it} width={210} onselect={openItem} />
       {/each}

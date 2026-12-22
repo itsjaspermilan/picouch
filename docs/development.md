@@ -88,6 +88,14 @@ on `localhost:8099`; the VM forwards that port.
   per-video (passed as loadfile options, so they reset with the next file); subtitle
   size and "Even out volume" are device settings. Info shows what mpv is actually
   doing (resolution, codec, hardware or software decoding, bitrate, dropped frames).
+- The OSD animates by redrawing: mpv renders overlays at a fixed time, so ASS `\fad`/`\t`
+  don't run. While something moves (the bar fading, a panel sliding in, the play/pause
+  badge in the middle of the screen), `redraw` asks for another frame every 33 ms
+  (`daemon/internal/player/anim.go`); otherwise it redraws on the 250 ms tick.
+- In the shell, `ui/src/lib/motion.ts` has `cascade` (items that arrive after a row or
+  grid is on screen rise in one after another) and the press squeeze on OK. Both use the
+  `translate`/`scale` properties so they don't fight focus transforms, and both respect
+  `prefers-reduced-motion`.
 - The focused button is white with an accent ring. The Up Next card's buttons (Watch
   credits · Play now) only look focused when OK goes to them, i.e. while the controls
   are hidden; its countdown pauses while a panel is open.

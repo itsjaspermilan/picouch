@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cascade } from '../lib/motion'
   import { untrack } from 'svelte'
   import { discover, keep, tmdb, type DItem, type DSort } from '../lib/api'
   import { openDItem } from '../lib/discover'
@@ -137,7 +138,7 @@
       {:else if !items.length}
         <p class="hint">Nothing here yet.</p>
       {:else}
-        <div class="grid" data-focus-group>
+        <div class="grid" data-focus-group {@attach cascade}>
           {#each items as it, i (it.key)}
             <DiscoverCard item={it} width={210} autofocus={i === 0} onselect={openDItem} onfocus={() => onfocus(i)} />
           {/each}

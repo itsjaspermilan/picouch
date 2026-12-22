@@ -93,7 +93,8 @@ type Player struct {
 	osdW      float64
 	osdH      float64
 	lastASS   string
-	overlays  map[int]string // overlay id → content key
+	frame     <-chan time.Time // the next animation frame, if one is due
+	overlays  map[int]string   // overlay id → content key
 }
 
 type session struct {
@@ -144,6 +145,8 @@ type session struct {
 	infoAt  time.Time
 
 	speed, subDelay, audioDelay float64
+
+	motion motion // what the OSD is animating
 
 	// Is the picture on screen? See checkVideoShown.
 	loadedAt   time.Time
@@ -210,6 +213,9 @@ func (p *Player) Run(ctx context.Context) {
 			f()
 		case <-tick.C:
 			p.tick()
+		case <-p.frame:
+			p.frame = nil
+			p.redraw()
 		}
 	}
 }
@@ -789,6 +795,7 @@ func (p *Player) onProperty(ev mpv.Event) {
 		}
 		s.paused = v
 		if s.loaded {
+			s.motion.pulseAt, s.motion.pulsePaused = p.opts.now(), v
 			p.publishPlaying()
 			name := "Unpause"
 			if v {
@@ -1156,7 +1163,11 @@ func (p *Player) commitScrub() {
 
 func (p *Player) flash(msg string) {
 	s := p.s
-	s.msg, s.msgUntil = msg, p.opts.now().Add(2500*time.Millisecond)
+	now := p.opts.now()
+	if !now.Before(s.msgUntil) {
+		s.motion.msgAt = now
+	}
+	s.msg, s.msgUntil = msg, now.Add(2500*time.Millisecond)
 }
 
 func (p *Player) setAudio(t track) {
@@ -1258,14 +1269,6 @@ func (p *Player) view() view {
 	if p.opts.Accent != nil {
 		v.Accent = p.opts.Accent()
 	}
-	if shown && s.scrub == nil {
-		for _, c := range s.controls() {
-			v.Controls = append(v.Controls, c.label)
-		}
-		if s.focus == focusRow {
-			v.Control = max(0, min(s.control, len(v.Controls)-1))
-		}
-	}
 	if _, label := s.skipSegment(); label != "" {
 		v.Skip = label
 		v.SkipFocused = !(shown && s.focus == focusRow)
@@ -1298,6 +1301,16 @@ func (p *Player) view() view {
 	if now.Before(s.msgUntil) {
 		v.Message = s.msg
 	}
+	v.animating = s.animate(&v, shown || s.scrub != nil, now)
+	// The row stays drawn while the bar fades out.
+	if s.scrub == nil && (shown || v.Bar > 0) {
+		for _, c := range s.controls() {
+			v.Controls = append(v.Controls, c.label)
+		}
+		if shown && s.focus == focusRow {
+			v.Control = max(0, min(s.control, len(v.Controls)-1))
+		}
+	}
 	if s.scrub != nil && s.trick != nil {
 		tile, _ := s.trick.locate(*s.scrub)
 		_, v.Thumb = s.tiles[tile]
@@ -1313,7 +1326,11 @@ func (p *Player) redraw() {
 	if s == nil || !s.loaded || p.conn() == nil {
 		return
 	}
-	ass, lay := render(p.view())
+	v := p.view()
+	if v.animating && p.frame == nil {
+		p.frame = time.After(frameInterval)
+	}
+	ass, lay := render(v)
 	if ass != p.lastASS {
 		p.lastASS = ass
 		if ass == "" {

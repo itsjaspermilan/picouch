@@ -135,7 +135,7 @@
         {#if error}<p class="error">{error}</p>{:else}<Spinner />{/if}
       </div>
     {:else}
-      <section class="hero">
+      <section class="hero stagger">
         <p class="kicker">{isShow ? 'Series' : 'Movie'}{title?.company ? ` · ${title.company}` : ''}</p>
         <h1>{shown.title}</h1>
         <p class="meta">

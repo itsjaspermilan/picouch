@@ -1,5 +1,6 @@
 import type { Attachment } from 'svelte/attachments'
 import { pickNext, type Direction } from './geometry'
+import { press } from './motion'
 import { reveal } from './reveal'
 
 export interface FocusOptions {
@@ -103,6 +104,7 @@ class FocusEngine {
   select(): boolean {
     const opts = this.current && this.options.get(this.current)
     if (!opts?.onSelect || opts.disabled) return false
+    press(this.current!)
     opts.onSelect()
     return true
   }

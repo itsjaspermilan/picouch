@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cascade } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
   import { discover, keep, tmdb, type DItem, type DPerson } from '../lib/api'
   import { openDItem } from '../lib/discover'
@@ -56,7 +57,7 @@
           Known for
           {#if inLibrary}<span class="count">{inLibrary} in your library</span>{/if}
         </h2>
-        <div class="grid" data-focus-group>
+        <div class="grid" data-focus-group {@attach cascade}>
           {#each person.credits as it, i (it.key)}
             <DiscoverCard item={it} width={210} autofocus={i === 0} onselect={openDItem} onfocus={(f) => (focused = f)} />
           {/each}

@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { cascade } from '../lib/motion'
 
   let { title, children }: { title?: string; children: Snippet } = $props()
 </script>
 
 <section class="row">
   {#if title}<h2>{title}</h2>{/if}
-  <div class="track" data-focus-group>
+  <div class="track" data-focus-group {@attach cascade}>
     {@render children()}
   </div>
 </section>

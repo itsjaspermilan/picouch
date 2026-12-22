@@ -22,10 +22,38 @@
     onprofile: () => void
     onsettings: () => void
   } = $props()
+
+  // A pill slides to the current tab instead of each tab lighting up on its own.
+  let tabsEl: HTMLElement
+  let pill = $state({ x: 0, w: 0 })
+  let placed = $state(false)
+
+  function measure() {
+    const b = tabsEl?.querySelector<HTMLElement>('button.active')
+    if (!b) return
+    pill = { x: b.offsetLeft, w: b.offsetWidth }
+    // Appear in place the first time; slide from then on.
+    if (!placed) requestAnimationFrame(() => (placed = true))
+  }
+
+  $effect(() => {
+    void active
+    void tabs.length
+    measure()
+  })
+  $effect(() => {
+    document.fonts?.ready.then(measure)
+  })
 </script>
 
 <nav>
-  <div class="tabs" data-focus-group>
+  <div class="tabs" data-focus-group bind:this={tabsEl}>
+    <span
+      class={['pill', { placed }]}
+      style:width="{pill.w}px"
+      style:transform="translateX({pill.x}px)"
+      style:opacity={pill.w ? 1 : 0}
+    ></span>
     {#each tabs as tab (tab.id)}
       <button
         class={{ active: active === tab.id }}
@@ -60,6 +88,7 @@
     padding: var(--safe-y) var(--safe-x) 0;
   }
   .tabs {
+    position: relative;
     display: flex;
     gap: 6px;
     padding: 6px;
@@ -76,18 +105,33 @@
     border: 0;
     border-radius: 999px;
     padding: 12px 28px;
-    transition:
-      background 160ms var(--ease),
-      color 160ms var(--ease),
-      transform 160ms var(--ease);
+    position: relative;
+    transition: color 200ms var(--ease);
   }
   .tabs button.active {
     color: var(--text);
   }
-  .tabs button:global([data-focused]) {
-    background: var(--text);
+  .tabs:has(:global([data-focused])) button.active {
     color: var(--bg);
-    transform: scale(1.05);
+  }
+  .pill {
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 0;
+    border-radius: 999px;
+    background: var(--surface-strong);
+  }
+  .pill.placed {
+    transition:
+      transform 340ms var(--ease),
+      width 340ms var(--ease),
+      background 200ms var(--ease),
+      scale 200ms var(--ease);
+  }
+  .tabs:has(:global([data-focused])) .pill {
+    background: var(--text);
+    scale: 1.05;
   }
   .right {
     display: flex;

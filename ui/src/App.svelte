@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api, markStale, tmdb } from './lib/api'
   import { cubicOut } from 'svelte/easing'
+  import { fade } from 'svelte/transition'
   import type { TransitionConfig } from 'svelte/transition'
   import { focusEngine, focusScope } from './lib/focus'
   import { onEvent, onKey, onPower, startInput } from './lib/input'
@@ -121,7 +122,7 @@
 </script>
 
 {#if !ready}
-  <div class="splash"><h1>Pi<span>Couch</span></h1></div>
+  <div class="splash" out:fade={{ duration: 400 }}><h1>Pi<span>Couch</span></h1></div>
 {/if}
 
 {#each nav.stack as entry, i (entry.id)}
@@ -147,12 +148,20 @@
     place-items: center;
   }
   .splash h1 {
+    animation: splash-in 900ms var(--ease) backwards;
     font-size: 128px;
     font-weight: 800;
     letter-spacing: -4px;
   }
   .splash span {
     color: var(--accent);
+  }
+  @keyframes splash-in {
+    from {
+      opacity: 0;
+      scale: 0.94;
+      filter: blur(8px);
+    }
   }
   .screen {
     position: fixed;
