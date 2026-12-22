@@ -1,3 +1,10 @@
+/* Registered so a profile's colour fades in rather than snapping. */
+@property --accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #f5a524;
+}
+
 :root {
   --bg: #0b0d12;
   --bg-raised: #12151c;
@@ -7,7 +14,8 @@
   --text: #f2f4f8;
   --text-dim: #8b93a3;
   --accent: #f5a524;
-  --accent-text: #1a1204;
+  /* Dark ink in the accent's hue, for text on accent backgrounds. */
+  --accent-text: color-mix(in oklab, var(--accent) 12%, #000);
   --danger: #ff6b6b;
   --radius: 18px;
   --radius-lg: 28px;
@@ -20,6 +28,7 @@
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  transition: --accent 700ms var(--ease);
 }
 
 html,

@@ -21,9 +21,14 @@ type profileSummary struct {
 	Name     string `json:"name"`
 	HasImage bool   `json:"hasImage"`
 	SignedIn bool   `json:"signedIn"`
+	// Accent is the profile's theme colour (#rrggbb); empty means the default.
+	Accent string `json:"accent,omitempty"`
 }
 
-var userIDPattern = regexp.MustCompile(`^[0-9a-fA-F-]{32,36}$`)
+var (
+	userIDPattern = regexp.MustCompile(`^[0-9a-fA-F-]{32,36}$`)
+	accentPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+)
 
 const quickConnectTTL = 10 * time.Minute
 
@@ -51,13 +56,13 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 	listed := map[string]bool{}
 	for _, u := range users {
 		_, signedIn := st.Profiles[u.ID]
-		out = append(out, profileSummary{ID: u.ID, Name: u.Name, HasImage: u.PrimaryImageTag != "", SignedIn: signedIn})
+		out = append(out, profileSummary{ID: u.ID, Name: u.Name, HasImage: u.PrimaryImageTag != "", SignedIn: signedIn, Accent: st.Accents[u.ID]})
 		listed[u.ID] = true
 	}
 	// Hidden users (not on the public list) that signed in here still get a profile.
 	for id, p := range st.Profiles {
 		if !listed[id] {
-			out = append(out, profileSummary{ID: id, Name: p.Name, HasImage: true, SignedIn: true})
+			out = append(out, profileSummary{ID: id, Name: p.Name, HasImage: true, SignedIn: true, Accent: st.Accents[id]})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -153,7 +158,7 @@ func (s *Server) finishSignIn(w http.ResponseWriter, res *jellyfin.AuthResult) {
 		writeError(w, http.StatusInternalServerError, "could not save sign-in")
 		return
 	}
-	writeJSON(w, http.StatusOK, profileSummary{ID: res.User.ID, Name: res.User.Name, HasImage: res.User.PrimaryImageTag != "", SignedIn: true})
+	writeJSON(w, http.StatusOK, profileSummary{ID: res.User.ID, Name: res.User.Name, HasImage: res.User.PrimaryImageTag != "", SignedIn: true, Accent: s.Store.Get().Accents[res.User.ID]})
 }
 
 func (s *Server) startQuickConnect(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +265,7 @@ func (s *Server) activateProfile(w http.ResponseWriter, r *http.Request) {
 		go s.YouTube.CloseUnless(id)
 	}
 	s.publishProfile()
-	writeJSON(w, http.StatusOK, profileSummary{ID: id, Name: p.Name, HasImage: true, SignedIn: true})
+	writeJSON(w, http.StatusOK, profileSummary{ID: id, Name: p.Name, HasImage: true, SignedIn: true, Accent: st.Accents[id]})
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
@@ -287,4 +292,43 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publishProfile()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// setAccent saves a profile's theme colour: {"accent": "#rrggbb"}, or "" for the default.
+func (s *Server) setAccent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Accent string `json:"accent"`
+	}
+	if err := readJSON(r, &req); err != nil || (req.Accent != "" && !accentPattern.MatchString(req.Accent)) {
+		writeError(w, http.StatusBadRequest, "accent must look like #f5a524")
+		return
+	}
+	if _, ok := s.Store.Get().Profiles[id]; !ok {
+		writeError(w, http.StatusUnauthorized, "Sign in first")
+		return
+	}
+	err := s.Store.Update(func(st *config.State) error {
+		if req.Accent == "" {
+			delete(st.Accents, id)
+			return nil
+		}
+		if st.Accents == nil {
+			st.Accents = map[string]string{}
+		}
+		st.Accents[id] = strings.ToLower(req.Accent)
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not save settings")
+		return
+	}
+	s.publishProfile()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ActiveAccent is the theme colour of the profile that's watching, or "" for the default.
+func (s *Server) ActiveAccent() string {
+	st := s.Store.Get()
+	return st.Accents[st.ActiveProfile]
 }

@@ -78,6 +78,17 @@ on `localhost:8099`; the VM forwards that port.
 - Jellyfin ignores resume points below 5% of the runtime, so stopping early
   doesn't add an item to Continue Watching.
 
+## Profiles and theme
+
+- Each profile has an accent colour, picked in Settings (the gear next to the avatar).
+  It is stored in the daemon's state, keyed by Jellyfin user, and survives sign-out.
+  `PUT /api/profiles/{id}/accent {"accent":"#4c9dff"}` sets it (`""` means the default amber).
+  Profiles in `GET /api/profiles` and `activeProfile` in `GET /api/status` carry `accent`.
+- The shell sets `--accent` on `<html>` (`ui/src/lib/theme.ts`). It is a registered
+  `@property`, so it fades between colours. "Who's watching?" switches to the colour of
+  whoever has focus. Use `var(--accent)` or `color-mix()` with it, never a fixed amber.
+- The player OSD (bar, Up Next, menu checks) uses the active profile's accent too.
+
 ## Seerr
 
 Seerr is optional. Connect it on the Discover tab (it is auto-detected on the

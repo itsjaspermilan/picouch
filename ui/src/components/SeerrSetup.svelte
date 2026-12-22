@@ -84,7 +84,7 @@
     gap: 96px;
     padding: 0 var(--safe-x) var(--safe-y);
     box-sizing: border-box;
-    background: radial-gradient(900px 500px at 20% 90%, rgba(245, 165, 36, 0.1), transparent 70%);
+    background: radial-gradient(900px 500px at 20% 90%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%);
   }
   .intro {
     display: flex;

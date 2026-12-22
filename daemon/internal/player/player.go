@@ -39,6 +39,8 @@ type Options struct {
 	RuntimeDir string
 	MPVPath    string
 	Log        *slog.Logger
+	// Accent returns the active profile's theme colour (#rrggbb, or "" for the default).
+	Accent func() string
 
 	launch func(ctx context.Context) (conn, error)
 	now    func() time.Time
@@ -1346,6 +1348,9 @@ func (p *Player) view() view {
 		ShowBar: s.paused || now.Before(s.osdUntil),
 		Scrub:   s.scrub, Now: now,
 		Menu: s.menu,
+	}
+	if p.opts.Accent != nil {
+		v.Accent = p.opts.Accent()
 	}
 	if _, label := s.skipSegment(); label != "" {
 		v.Skip = label

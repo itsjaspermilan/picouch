@@ -9,6 +9,7 @@
   import { player } from './lib/player.svelte'
   import { session } from './lib/session.svelte'
   import { play, soundsWhen, warmUpSounds } from './lib/sound'
+  import { showAccent } from './lib/theme'
   import { toast } from './lib/toast.svelte'
   import RemoteStatus from './components/RemoteStatus.svelte'
   import Toast from './components/Toast.svelte'
@@ -82,6 +83,8 @@
     play('logoff')
     nav.reset(Profiles, { loggedOff: last.id }, 'logoff')
   }
+
+  $effect(() => showAccent(session.profile?.accent))
 
   onMount(() => {
     player.start()

@@ -101,6 +101,11 @@ func TestRenderEscapesTextAndHidesWhenIdle(t *testing.T) {
 			t.Errorf("OSD lacks %q", want)
 		}
 	}
+	// The progress bar takes the profile's theme colour.
+	ass, _ = render(view{ShowBar: true, Pos: 61, Dur: 3725, Now: time.Now(), Accent: "#4c9dff"})
+	if !strings.Contains(ass, assColor("#4c9dff")) || strings.Contains(ass, assColor(colorAccent)) {
+		t.Error("OSD ignores the profile's accent")
+	}
 }
 
 // fakeMPV records commands and lets tests inject events.

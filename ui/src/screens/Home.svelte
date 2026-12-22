@@ -13,6 +13,7 @@
   import TopBar, { type Tab } from '../components/TopBar.svelte'
   import YouTubePanel from '../components/YouTubePanel.svelte'
   import Profiles from './Profiles.svelte'
+  import Settings from './Settings.svelte'
 
   const tabs: Tab[] = [
     { id: 'home', label: 'Home' },
@@ -73,7 +74,9 @@
 
 <div class="home" bind:this={root} onfocusin={(e) => (browsing = !bar.contains(e.target as Node))}>
   <div class={['bar', { browsing }]} bind:this={bar}>
-    <TopBar {tabs} bind:active profile={session.profile} onprofile={() => nav.push(Profiles)} />
+    <TopBar {tabs} bind:active profile={session.profile} onprofile={() => nav.push(Profiles)}
+      onsettings={() => nav.push(Settings)}
+    />
   </div>
 
   {#each tabs as tab, i (tab.id)}
@@ -116,7 +119,7 @@
     display: grid;
     grid-template-rows: auto 1fr;
     background:
-      radial-gradient(1200px 600px at 85% -10%, rgba(245, 165, 36, 0.12), transparent 60%),
+      radial-gradient(1200px 600px at 85% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%),
       var(--bg);
   }
   .bar {

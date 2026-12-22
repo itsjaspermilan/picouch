@@ -38,6 +38,9 @@ type State struct {
 	Seerr         *Seerr              `json:"seerr,omitempty"`
 	Profiles      map[string]*Profile `json:"profiles,omitempty"`
 	ActiveProfile string              `json:"activeProfile,omitempty"`
+	// Accents holds each profile's theme colour (#rrggbb) by Jellyfin user ID.
+	// Kept apart from Profiles so it survives signing out.
+	Accents map[string]string `json:"accents,omitempty"`
 }
 
 // Store is a concurrency-safe, file-backed State. The file holds access tokens,

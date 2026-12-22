@@ -112,7 +112,7 @@ func (s *Server) switchApp(w http.ResponseWriter, r *http.Request) {
 func (s *Server) activeProfile() *profileSummary {
 	st := s.Store.Get()
 	if p, ok := st.Profiles[st.ActiveProfile]; ok {
-		return &profileSummary{ID: p.UserID, Name: p.Name, SignedIn: true}
+		return &profileSummary{ID: p.UserID, Name: p.Name, SignedIn: true, Accent: st.Accents[st.ActiveProfile]}
 	}
 	return nil
 }

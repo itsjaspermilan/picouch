@@ -28,6 +28,7 @@ const (
 // view is everything the OSD shows at one moment.
 type view struct {
 	Title    string // episode or movie title
+	Accent   string // the profile's theme colour (#rrggbb); amber if empty
 	Context  string // e.g. "Futurama · S3 · E1" or "2019 · 2h 12m"
 	Pos, Dur float64
 	Paused   bool
@@ -81,7 +82,10 @@ const (
 )
 
 func render(v view) (string, layout) {
-	var b assBuilder
+	b := assBuilder{accent: v.Accent}
+	if b.accent == "" {
+		b.accent = colorAccent
+	}
 	var lay layout
 
 	if v.ShowBar || v.Scrub != nil {
@@ -130,7 +134,7 @@ func drawBar(b *assBuilder, v view, lay *layout) {
 	}
 
 	b.roundRect(x0, barY, x1-x0, 6, 3, colorText, 0.3)
-	b.roundRect(x0, barY, px-x0, 6, 3, colorAccent, 1)
+	b.roundRect(x0, barY, px-x0, 6, 3, b.accent, 1)
 
 	left := clock(v.Pos)
 	if v.Paused {
@@ -180,7 +184,7 @@ func drawUpNext(b *assBuilder, v view) *rect {
 		b.roundRect(img.X, img.Y, img.W, img.H, 12, "#000000", 0.6)
 		tx = x + 20 + upNextImgW + 24
 	}
-	b.text(tx, y+22, 7, 20, colorAccent, 1, fontUI, 700, "UP NEXT")
+	b.text(tx, y+22, 7, 20, b.accent, 1, fontUI, 700, "UP NEXT")
 	b.text(tx, y+48, 7, 28, colorText, 1, fontUI, 700, truncate(u.Title, 22))
 	b.text(tx, y+84, 7, 22, colorDim, 1, fontUI, 500, truncate(u.Context, 28))
 	label := "Play now"
@@ -221,7 +225,7 @@ func drawMenu(b *assBuilder, m *menuView) {
 				fg = colorInk
 			}
 			if i == c.Selected {
-				check := colorAccent
+				check := b.accent
 				if focused {
 					check = colorInk
 				}
@@ -250,7 +254,10 @@ func truncate(s string, n int) string {
 }
 
 // assBuilder writes ASS events. Every event is absolutely positioned on the canvas.
-type assBuilder struct{ strings.Builder }
+type assBuilder struct {
+	strings.Builder
+	accent string
+}
 
 func assColor(hex string) string {
 	hex = strings.TrimPrefix(hex, "#")

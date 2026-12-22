@@ -9,6 +9,8 @@ export interface Profile {
   name: string
   hasImage: boolean
   signedIn: boolean
+  /** Theme colour (#rrggbb); missing means the default amber. */
+  accent?: string
 }
 
 export interface Status {
@@ -155,6 +157,8 @@ export const api = {
     return request<Profile>('POST', `/api/profiles/${id}/activate`)
   },
   signOut: (id: string) => request<void>('POST', `/api/profiles/${id}/signout`),
+  /** Saves a profile's theme colour; '' goes back to the default. */
+  setAccent: (id: string, accent: string) => request<void>('PUT', `/api/profiles/${id}/accent`, { accent }),
   startQuickConnect: () => request<{ id: string; code: string }>('POST', '/api/quickconnect'),
   /** Resolves to the signed-in profile, or null while still waiting. */
   pollQuickConnect: async (id: string) => {

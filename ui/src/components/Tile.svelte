@@ -113,7 +113,7 @@
     color: hsl(var(--hue) 90% 82%);
   }
   .surprise {
-    background: linear-gradient(135deg, #f5a524, #e2533a 60%, #9b2f6b);
+    background: linear-gradient(135deg, var(--accent), color-mix(in oklab, var(--accent) 45%, #9b2f6b));
   }
   .surprise .tint {
     display: none;

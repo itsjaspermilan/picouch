@@ -164,6 +164,18 @@ func TestSetupAndSignInFlows(t *testing.T) {
 		t.Fatalf("status: %+v", status)
 	}
 
+	// Each profile keeps its own theme colour, even after signing out.
+	if code := api.call("PUT", "/api/profiles/"+jasperID+"/accent", `{"accent":"red"}`, nil); code != http.StatusBadRequest {
+		t.Fatalf("bad accent: %d", code)
+	}
+	if code := api.call("PUT", "/api/profiles/"+jasperID+"/accent", `{"accent":"#4C9DFF"}`, nil); code != http.StatusNoContent {
+		t.Fatalf("accent: %d", code)
+	}
+	api.call("GET", "/api/status", "", &status)
+	if status.ActiveProfile.Accent != "#4c9dff" || api.srv.ActiveAccent() != "#4c9dff" {
+		t.Fatalf("accent not active: %+v", status.ActiveProfile)
+	}
+
 	// A revoked token signs the profile out instead of activating it.
 	_ = api.store.Update(func(st *config.State) error { st.Profiles[jasperID].Token = "revoked"; return nil })
 	if code := api.call("POST", "/api/profiles/"+jasperID+"/activate", "", nil); code != http.StatusUnauthorized {
@@ -171,6 +183,16 @@ func TestSetupAndSignInFlows(t *testing.T) {
 	}
 	if _, ok := api.store.Get().Profiles[jasperID]; ok {
 		t.Fatal("revoked profile kept")
+	}
+	var after []profileSummary
+	api.call("GET", "/api/profiles", "", &after)
+	for _, p := range after {
+		if p.ID == jasperID && (p.Accent != "#4c9dff" || p.SignedIn) {
+			t.Fatalf("accent lost on sign-out: %+v", p)
+		}
+	}
+	if code := api.call("PUT", "/api/profiles/"+jasperID+"/accent", `{"accent":"#ffffff"}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("accent while signed out: %d", code)
 	}
 }
 

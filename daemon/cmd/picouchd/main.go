@@ -58,6 +58,7 @@ func main() {
 		RuntimeDir: runtimeDir,
 		MPVPath:    *mpvPath,
 		Log:        slog.Default(),
+		Accent:     api.ActiveAccent,
 	})
 	api.Player = pl
 	yt := youtube.New(youtube.Options{

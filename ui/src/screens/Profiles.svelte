@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { cubicOut } from 'svelte/easing'
   import { fly } from 'svelte/transition'
   import { api, ApiError, type Profile } from '../lib/api'
@@ -7,6 +7,7 @@
   import { nav } from '../lib/nav.svelte'
   import { session } from '../lib/session.svelte'
   import { play } from '../lib/sound'
+  import { restoreAccent, showAccent } from '../lib/theme'
   import Avatar from '../components/Avatar.svelte'
   import Button from '../components/Button.svelte'
   import Spinner from '../components/Spinner.svelte'
@@ -40,6 +41,8 @@
     }
   }
   onMount(load)
+  // Back to whoever is watching (or the default) when this screen goes away.
+  onDestroy(restoreAccent)
 
   async function choose(p: Profile) {
     if (opening) return
@@ -74,7 +77,11 @@
         <button
           class="profile"
           in:rise|global={{ index: i }}
-          {@attach focusable({ onSelect: () => choose(p), autofocus: p.id === (lastActive ?? profiles?.[0]?.id) })}
+          {@attach focusable({
+            onSelect: () => choose(p),
+            onFocus: () => showAccent(p.accent),
+            autofocus: p.id === (lastActive ?? profiles?.[0]?.id),
+          })}
         >
           <div class="ring"><Avatar profile={p} size={220} /></div>
           <span class="name">{p.name}</span>
@@ -106,6 +113,12 @@
     justify-content: center;
     gap: 64px;
     position: relative;
+    /* Takes on the focused person's colour; --accent fades between them. */
+    background: radial-gradient(
+      1400px 900px at 50% 115%,
+      color-mix(in srgb, var(--accent) 30%, transparent),
+      transparent 70%
+    );
   }
   h1 {
     font-size: 64px;

@@ -1,0 +1,153 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte'
+  import { api } from '../lib/api'
+  import { focusable } from '../lib/focus'
+  import { nav } from '../lib/nav.svelte'
+  import { session } from '../lib/session.svelte'
+  import { ACCENTS, DEFAULT_ACCENT, restoreAccent, showAccent } from '../lib/theme'
+  import { toast } from '../lib/toast.svelte'
+  import Avatar from '../components/Avatar.svelte'
+
+  // svelte-ignore state_referenced_locally
+  let saved = $state(session.profile?.accent ?? DEFAULT_ACCENT)
+  let focused = $state<string | null>(null)
+  const focusedName = $derived(ACCENTS.find((a) => a.color === (focused ?? saved))?.name ?? '')
+
+  // Focus previews a colour; leaving without choosing puts the saved one back.
+  onDestroy(restoreAccent)
+
+  function preview(color: string) {
+    focused = color
+    showAccent(color)
+  }
+
+  async function choose(color: string) {
+    const profile = session.profile
+    if (!profile) return
+    const accent = color === DEFAULT_ACCENT ? '' : color
+    try {
+      await api.setAccent(profile.id, accent)
+      saved = color
+      session.profile = { ...profile, accent: accent || undefined }
+      nav.back()
+    } catch (e) {
+      toast.show((e as Error).message)
+    }
+  }
+</script>
+
+<section class="settings">
+  <header>
+    <h1>Settings</h1>
+    {#if session.profile}
+      <p class="who"><Avatar profile={session.profile} size={44} /> {session.profile.name}</p>
+    {/if}
+  </header>
+
+  <div class="group">
+    <h2>Colour</h2>
+    <p class="hint">Your own accent, used across PiCouch and on “Who's watching?”.</p>
+    <div class="swatches" data-focus-group>
+      {#each ACCENTS as a (a.color)}
+        <button
+          class="swatch"
+          style:--swatch={a.color}
+          aria-label={a.name}
+          aria-pressed={a.color === saved}
+          {@attach focusable({
+            onSelect: () => choose(a.color),
+            onFocus: () => preview(a.color),
+            autofocus: a.color === saved,
+          })}
+        >
+          {#if a.color === saved}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11-1.4-1.4z" /></svg>
+          {/if}
+        </button>
+      {/each}
+    </div>
+    <p class="name">{focusedName}</p>
+  </div>
+</section>
+
+<style>
+  .settings {
+    height: 100%;
+    box-sizing: border-box;
+    padding: calc(var(--safe-y) * 1.5) var(--safe-x);
+    display: flex;
+    flex-direction: column;
+    gap: 72px;
+    background: radial-gradient(
+      1400px 800px at 50% 110%,
+      color-mix(in srgb, var(--accent) 22%, transparent),
+      transparent 70%
+    );
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h1 {
+    font-size: 64px;
+    font-weight: 800;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 28px;
+    font-weight: 600;
+    color: var(--text-dim);
+  }
+  h2 {
+    font-size: 36px;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .hint {
+    font-size: 24px;
+    color: var(--text-dim);
+    margin-bottom: 40px;
+  }
+  .swatches {
+    display: flex;
+    gap: 36px;
+  }
+  .swatch {
+    width: 104px;
+    height: 104px;
+    border-radius: 50%;
+    border: 0;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    background: var(--swatch);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    transition:
+      transform 180ms var(--ease),
+      box-shadow 180ms var(--ease);
+  }
+  .swatch svg {
+    width: 52px;
+    height: 52px;
+    fill: color-mix(in oklab, var(--swatch) 12%, #000);
+  }
+  .swatch:global([data-focused]) {
+    transform: scale(1.18);
+    box-shadow:
+      0 0 0 6px var(--bg),
+      0 0 0 11px var(--text),
+      0 24px 50px rgba(0, 0, 0, 0.5);
+  }
+  .name {
+    margin-top: 36px;
+    height: 32px;
+    font-family: var(--mono);
+    font-size: 22px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+</style>
