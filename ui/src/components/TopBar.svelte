@@ -41,8 +41,17 @@
     void tabs.length
     measure()
   })
+  // Tabs change size as the font arrives or labels change; follow them.
   $effect(() => {
-    document.fonts?.ready.then(measure)
+    void tabs.length
+    const ro = new ResizeObserver(measure)
+    ro.observe(tabsEl)
+    for (const b of tabsEl.querySelectorAll('button')) ro.observe(b)
+    document.fonts?.addEventListener('loadingdone', measure)
+    return () => {
+      ro.disconnect()
+      document.fonts?.removeEventListener('loadingdone', measure)
+    }
   })
 </script>
 
