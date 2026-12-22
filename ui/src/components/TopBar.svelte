@@ -60,7 +60,7 @@
     <span
       class={['pill', { placed }]}
       style:width="{pill.w}px"
-      style:transform="translateX({pill.x}px)"
+      style:translate="{pill.x}px 0"
       style:opacity={pill.w ? 1 : 0}
     ></span>
     {#each tabs as tab (tab.id)}
@@ -130,10 +130,11 @@
     left: 0;
     border-radius: 999px;
     background: var(--surface-strong);
+    /* Placed with translate, not transform: scale applies before transform and would stretch the offset. */
   }
   .pill.placed {
     transition:
-      transform 340ms var(--ease),
+      translate 340ms var(--ease),
       width 340ms var(--ease),
       background 200ms var(--ease),
       scale 200ms var(--ease);
