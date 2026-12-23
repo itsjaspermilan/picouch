@@ -1155,13 +1155,21 @@ func (p *Player) tick() {
 }
 
 // upNextAt is the position where the Up Next card appears.
-func (s *session) upNextAt() float64 {
+// outroAt is where Jellyfin says the credits start, if it knows.
+func (s *session) outroAt() (float64, bool) {
 	for _, seg := range s.segments {
 		if seg.Type == "Outro" {
 			if at := float64(seg.StartTicks) / 1e7; at > s.dur*0.5 {
-				return at
+				return at, true
 			}
 		}
+	}
+	return 0, false
+}
+
+func (s *session) upNextAt() float64 {
+	if at, ok := s.outroAt(); ok {
+		return at
 	}
 	if s.dur > 600 {
 		return s.dur - 30
@@ -1192,7 +1200,13 @@ func (p *Player) updateUpNext() bool {
 	return false
 }
 
+// upNextDeadline is when the next episode starts. Over known credits that is a
+// short countdown; without them the episode plays to its end, since the last
+// seconds may still be the show (a scene after the credits).
 func (s *session) upNextDeadline() float64 {
+	if _, ok := s.outroAt(); !ok {
+		return s.dur
+	}
 	return math.Min(s.upNextFrom+upNextCountdown, s.dur)
 }
 

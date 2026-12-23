@@ -66,6 +66,10 @@ on `localhost:8099`; the VM forwards that port.
 - The OSD (scrub bar, menus, Up Next, skip buttons) is drawn by picouchd through
   mpv overlays, so it doesn't show up in Chromium screenshots. Use
   `{"command":["screenshot-to-file","/tmp/osd.png","window"]}` on the mpv socket instead.
+- Up Next shows at the start of Jellyfin's Outro segment and plays the next episode
+  15s later. Without an Outro segment it shows 30s before the end (15s for items
+  under 10 min) and lets the episode play to the end, so a scene after the credits
+  isn't cut off. Autoplay has no episode limit.
 - Extra mpv options can go in `/etc/picouch/mpv.conf`; mpv warnings show up in
   `journalctl --user -u picouchd`.
 - `sudo touch /etc/picouch/debug` turns on detailed logs: sway at debug level in

@@ -1029,3 +1029,23 @@ func TestChannelThatWontPlayIsSkippedWhileChangingChannel(t *testing.T) {
 		t.Fatalf("after %s failed, tuned %s", chanB, u)
 	}
 }
+
+func TestUpNextOnlyCutsKnownCredits(t *testing.T) {
+	// Without credits data the card shows near the end but the episode plays out,
+	// so a scene in the last seconds isn't skipped.
+	s := &session{dur: 1400}
+	if at := s.upNextAt(); at != 1370 {
+		t.Errorf("card at %v, want 1370", at)
+	}
+	s.upNextFrom = 1370
+	if d := s.upNextDeadline(); d != 1400 {
+		t.Errorf("next episode at %v without credits data, want the end (1400)", d)
+	}
+
+	// Over known credits the countdown cuts them short.
+	s.segments = []jellyfin.Segment{{Type: "Outro", StartTicks: 1300 * 1e7, EndTicks: 1400 * 1e7}}
+	s.upNextFrom = s.upNextAt()
+	if d := s.upNextDeadline(); d != 1300+upNextCountdown {
+		t.Errorf("next episode at %v over credits, want %v", d, 1300+upNextCountdown)
+	}
+}
