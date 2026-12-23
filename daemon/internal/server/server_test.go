@@ -209,6 +209,19 @@ func TestRemoteClientsLimitedToStatusAndInput(t *testing.T) {
 	}
 }
 
+func TestWiFiStaysOnTV(t *testing.T) {
+	h := New(Options{AllowRemote: true, UI: fstest.MapFS{}}).Handler()
+	for _, method := range []string{"GET", "POST"} {
+		req := httptest.NewRequest(method, "/api/system/wifi", nil)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("remote %s wifi = %d", method, rec.Code)
+		}
+	}
+}
+
 func TestInputReachesEventSocket(t *testing.T) {
 	api := newTestAPI(t)
 	ts := httptest.NewServer(api.h)

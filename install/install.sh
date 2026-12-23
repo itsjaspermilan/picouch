@@ -56,7 +56,7 @@ log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon unattended-upgrades polkitd \
+	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon unattended-upgrades polkitd network-manager \
 	pipewire pipewire-pulse wireplumber rtkit \
 	fonts-inter fonts-jetbrains-mono fonts-noto-core fonts-noto-color-emoji >/dev/null
 
@@ -297,8 +297,14 @@ ExecStart=/usr/local/sbin/picouch-update
 EOF
 install -d -m 0755 /etc/polkit-1/rules.d
 cat >/etc/polkit-1/rules.d/50-picouch.rules <<EOF
-// PiCouch may start its update service, nothing else.
+// Allow Wi-Fi scans and activation, but only edit the TV user's own profiles.
 polkit.addRule(function(action, subject) {
+	if (subject.user == "$PICOUCH_USER" &&
+	    (action.id == "org.freedesktop.NetworkManager.wifi.scan" ||
+	     action.id == "org.freedesktop.NetworkManager.network-control" ||
+	     action.id == "org.freedesktop.NetworkManager.settings.modify.own")) {
+		return polkit.Result.YES;
+	}
 	if (action.id == "org.freedesktop.systemd1.manage-units" &&
 	    action.lookup("unit") == "picouch-update.service" &&
 	    action.lookup("verb") == "start" &&

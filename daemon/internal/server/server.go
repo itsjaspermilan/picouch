@@ -135,6 +135,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/system/updates", s.updatesState)
 	mux.HandleFunc("POST /api/system/updates", s.installUpdates)
+	mux.HandleFunc("GET /api/system/wifi", s.wifiNetworks)
+	mux.HandleFunc("POST /api/system/wifi", s.connectWiFi)
 
 	mux.Handle("GET /", http.FileServerFS(s.UI))
 	return s.guardRemote(mux)

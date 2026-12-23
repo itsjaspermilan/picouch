@@ -39,6 +39,13 @@ export interface YouTubeState {
   signedIn?: string[]
 }
 
+export interface WifiNetwork {
+  ssid: string
+  signal: number
+  connected: boolean
+  secured: boolean
+}
+
 export interface UpdateProgress {
   phase: 'checking' | 'downloading' | 'installing' | 'restarting' | 'failed'
   percent: number
@@ -188,6 +195,8 @@ export const api = {
   },
   signOut: (id: string) => request<void>('POST', `/api/profiles/${id}/signout`),
   settings: () => request<Settings>('GET', '/api/settings'),
+  wifi: () => request<WifiNetwork[]>('GET', '/api/system/wifi'),
+  connectWifi: (ssid: string, password: string) => request<void>('POST', '/api/system/wifi', { ssid, password }),
   updates: () => request<Updates>('GET', '/api/system/updates'),
   installUpdates: () => request<Updates>('POST', '/api/system/updates'),
   setSettings: (changes: Partial<Settings>) => request<Settings>('PUT', '/api/settings', changes),

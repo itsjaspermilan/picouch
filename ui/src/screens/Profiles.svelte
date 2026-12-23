@@ -14,6 +14,7 @@
   import Home from './Home.svelte'
   import SignIn from './SignIn.svelte'
   import Welcome from './Welcome.svelte'
+  import Wifi from './Wifi.svelte'
 
   /** Set after a log off: who was watching, focused again and the avatars rise in. */
   let { loggedOff }: { loggedOff?: string } = $props()
@@ -99,6 +100,7 @@
   {#if profiles !== null}
     <footer>
       {#if error}<Button label="Try again" onselect={load} />{/if}
+      <Button variant="quiet" label="Wi-Fi" onselect={() => nav.push(Wifi, { onconnected: load })} />
       <Button variant="quiet" label="Change server" onselect={changeServer} />
     </footer>
   {/if}

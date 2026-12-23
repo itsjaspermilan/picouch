@@ -39,6 +39,17 @@ make deploy HOST=pi@192.168.1.50   # build for arm64 and install on a Pi
 
 `make deploy` runs `install/install.sh`, which is idempotent.
 
+**Wi-Fi:** Choose Settings → Network → Wi-Fi, or use Wi-Fi on the welcome or
+“Who's watching?” screen when Jellyfin is unreachable. Select a visible home
+network, enter its password with the remote and choose Connect. NetworkManager
+remembers the connection for the TV user. Use the physical TV remote when
+switching networks; the Home Assistant remote may lose contact with the Pi.
+Changing Wi-Fi doesn't change the saved Jellyfin address.
+
+`GET` and `POST /api/system/wifi` are loopback-only even with `--allow-remote`.
+The installer allows the TV user to scan, activate connections and manage its
+own profiles via polkit. `nmcli --ask` reads passwords from stdin, not arguments.
+
 The installer turns on `unattended-upgrades` for Debian security and stable updates
 and the Raspberry Pi archive (kernel, firmware). `picouch-reboot.timer` runs around
 04:30–05:00 and reboots only if an update needs it (`/run/reboot-required`, or a new

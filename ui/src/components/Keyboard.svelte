@@ -42,6 +42,7 @@
     return [
       toKeys(src[0]),
       toKeys(src[1]),
+      ...(symbols && mode === 'password' ? [toKeys('*^~`|\\[]{}<>')] : []),
       [
         symbols ? { label: '#', insert: '#' } : { label: '⇧', action: 'shift' },
         ...toKeys(src[2]),

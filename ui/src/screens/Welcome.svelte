@@ -4,6 +4,8 @@
   import { focusable, focusEngine } from '../lib/focus'
   import { nav } from '../lib/nav.svelte'
   import Spinner from '../components/Spinner.svelte'
+  import Button from '../components/Button.svelte'
+  import Wifi from './Wifi.svelte'
   import ServerAddress from './ServerAddress.svelte'
   import Profiles from './Profiles.svelte'
 
@@ -14,7 +16,9 @@
   let manual = $state<HTMLElement>()
   let cards = $state<HTMLElement>()
 
-  onMount(async () => {
+  async function discover() {
+    searching = true
+    error = ''
     try {
       servers = await api.discover()
     } catch {
@@ -25,7 +29,8 @@
     await tick()
     const first = cards?.querySelector<HTMLElement>('.card')
     if (servers.length && first && focusEngine.current === manual) focusEngine.focus(first)
-  })
+  }
+  onMount(discover)
 
   async function connect(server: Server) {
     if (connecting) return
@@ -71,6 +76,7 @@
       No servers found automatically. Enter its address instead.
     {/if}
   </p>
+  <Button label="Wi-Fi" onselect={() => nav.push(Wifi, { onconnected: discover })} />
 </section>
 
 <style>

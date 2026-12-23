@@ -8,6 +8,7 @@
   import { toast } from '../lib/toast.svelte'
   import { updates } from '../lib/updates.svelte'
   import Avatar from '../components/Avatar.svelte'
+  import Wifi from './Wifi.svelte'
 
   // svelte-ignore state_referenced_locally
   let saved = $state(session.profile?.accent ?? DEFAULT_ACCENT)
@@ -164,6 +165,17 @@
       {/each}
     </div>
     <p class="name">{focusedName}</p>
+  </div>
+
+  <div class="group">
+    <h2>Network</h2>
+    <button class="toggle" {@attach focusable({ onSelect: () => nav.push(Wifi) })}>
+      <span class="label">
+        <strong>Wi-Fi</strong>
+        <span>Check the connection or join a different network.</span>
+      </span>
+      <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 10.6 5.4l5.6 5.6H4v2h12.2l-5.6 5.6L12 20l8-8z" /></svg>
+    </button>
   </div>
 
   {#if device}
