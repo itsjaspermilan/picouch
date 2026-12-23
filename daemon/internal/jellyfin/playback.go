@@ -163,6 +163,23 @@ func (c *Client) AudioURL(itemID, playSessionID string) string {
 	return c.BaseURL + "/Audio/" + url.PathEscape(itemID) + "/stream?" + q.Encode()
 }
 
+// LoudnessURL is a small audio-only copy of one of a video's audio tracks
+// (Opus, up to 5.1), made by the server so the whole file needn't travel to
+// be measured.
+func (c *Client) LoudnessURL(itemID, mediaSourceID string, audioIndex int, playSessionID string) string {
+	q := url.Values{
+		"audioCodec":       {"opus"},
+		"audioBitRate":     {"192000"},
+		"audioChannels":    {"6"},
+		"mediaSourceId":    {mediaSourceID},
+		"audioStreamIndex": {strconv.Itoa(audioIndex)},
+		"deviceId":         {c.Device.ID},
+		"playSessionId":    {playSessionID},
+		"api_key":          {c.Token},
+	}
+	return c.BaseURL + "/Audio/" + url.PathEscape(itemID) + "/stream.ogg?" + q.Encode()
+}
+
 // ServerURL makes a server-relative URL (like TranscodingUrl or a subtitle
 // DeliveryUrl) absolute and authenticated.
 func (c *Client) ServerURL(rel string) string {

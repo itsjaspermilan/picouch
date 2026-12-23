@@ -53,6 +53,7 @@ type Item struct {
 	People                  []Person                            `json:"People"`
 	Studios                 []NameID                            `json:"Studios"`
 	MediaStreams            []MediaStream                       `json:"MediaStreams"`
+	MediaSources            []MediaSource                       `json:"MediaSources"`
 	Trickplay               map[string]map[string]TrickplayInfo `json:"Trickplay"`
 	ProviderIDs             map[string]string                   `json:"ProviderIds"`
 	RemoteTrailers          []struct {
@@ -194,10 +195,14 @@ type ItemQuery struct {
 	ArtistID      string // tracks or albums the artist appears on
 	AlbumArtistID string // albums (or their tracks) credited to the artist
 	IDs           string // comma-separated item IDs
+	Fields        string // extra fields instead of ListFields
 }
 
 func (c *Client) Items(ctx context.Context, userID string, iq ItemQuery) (*ItemsPage, error) {
 	q := listQuery(userID, iq.Limit)
+	if iq.Fields != "" {
+		q.Set("fields", iq.Fields)
+	}
 	q.Set("recursive", "true")
 	q.Set("includeItemTypes", iq.Types)
 	if iq.ParentID != "" {

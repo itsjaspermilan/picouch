@@ -18,10 +18,10 @@
     device = await api.settings().catch(() => null)
   })
 
-  async function toggleLevelVolume() {
+  async function toggle(key: 'levelVolume' | 'nightMode') {
     if (!device) return
     try {
-      device = await api.setSettings({ levelVolume: !device.levelVolume })
+      device = await api.setSettings({ [key]: !device[key] })
     } catch (e) {
       toast.show((e as Error).message)
     }
@@ -87,12 +87,19 @@
     <div class="group">
       <h2>Sound</h2>
       <p class="hint">For everyone on this TV.</p>
-      <button class="toggle" role="switch" aria-checked={device.levelVolume} {@attach focusable({ onSelect: toggleLevelVolume })}>
+      <button class="toggle" role="switch" aria-checked={device.levelVolume} {@attach focusable({ onSelect: () => toggle('levelVolume') })}>
         <span class="label">
           <strong>Even out volume</strong>
-          <span>Keeps shows at a similar level and softens sudden loud scenes.</span>
+          <span>Plays every show, film and song at the same level.</span>
         </span>
         <span class={['switch', { on: device.levelVolume }]}></span>
+      </button>
+      <button class="toggle" role="switch" aria-checked={device.nightMode} {@attach focusable({ onSelect: () => toggle('nightMode') })}>
+        <span class="label">
+          <strong>Night mode</strong>
+          <span>Softens loud scenes and lifts quiet dialogue, for late-night watching.</span>
+        </span>
+        <span class={['switch', { on: device.nightMode }]}></span>
       </button>
     </div>
   {/if}
@@ -185,6 +192,9 @@
     transition:
       transform 160ms var(--ease),
       background 160ms var(--ease);
+  }
+  .toggle + .toggle {
+    margin-top: 16px;
   }
   .toggle:global([data-focused]) {
     transform: scale(1.03);

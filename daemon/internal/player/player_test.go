@@ -15,6 +15,7 @@ import (
 
 	"github.com/itsjaspermilan/picouch/daemon/internal/events"
 	"github.com/itsjaspermilan/picouch/daemon/internal/jellyfin"
+	"github.com/itsjaspermilan/picouch/daemon/internal/loudness"
 	"github.com/itsjaspermilan/picouch/daemon/internal/mpv"
 )
 
@@ -177,6 +178,19 @@ func (f *fakeMPV) find(name string) []any {
 	return nil
 }
 
+// count is how many times a command was sent.
+func (f *fakeMPV) count(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.cmds {
+		if c[0] == name {
+			n++
+		}
+	}
+	return n
+}
+
 // fakeServer is a Jellyfin that records playback reports.
 type fakeServer struct {
 	*httptest.Server
@@ -203,7 +217,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	mux.HandleFunc("POST /Items/{id}/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"PlaySessionId":"ps1","MediaSources":[{"Id":"src1","SupportsDirectPlay":true,
 			"DefaultAudioStreamIndex":2,"DefaultSubtitleStreamIndex":-1,"MediaStreams":[
-			{"Index":0,"Type":"Video"},{"Index":1,"Type":"Audio","Language":"eng"},{"Index":2,"Type":"Audio","Language":"jpn"},
+			{"Index":0,"Type":"Video"},{"Index":1,"Type":"Audio","Language":"eng"},{"Index":2,"Type":"Audio","Language":"jpn","Channels":6},
 			{"Index":3,"Type":"Subtitle","Language":"eng"}]}]}`)
 	})
 	mux.HandleFunc("GET /MediaSegments/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +274,48 @@ type harness struct {
 type fakeSettings struct {
 	mu    sync.Mutex
 	level bool
+	night bool
 	size  string
+}
+
+func (f *fakeSettings) NightMode() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.night
+}
+
+func (f *fakeSettings) SetNightMode(on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.night = on
+	return nil
+}
+
+// fakeLoudness has measurements for some tracks and records what's asked for.
+type fakeLoudness struct {
+	mu       sync.Mutex
+	lufs     map[loudness.Track]float64
+	measure  []loudness.Track
+	prefetch []string
+}
+
+func (f *fakeLoudness) Lookup(t loudness.Track) (float64, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.lufs[t]
+	return v, ok
+}
+
+func (f *fakeLoudness) Measure(t loudness.Track) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.measure = append(f.measure, t)
+}
+
+func (f *fakeLoudness) Prefetch(ids ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prefetch = append(f.prefetch, ids...)
 }
 
 func (f *fakeSettings) LevelVolume() bool {
@@ -299,10 +354,11 @@ func newHarness(t *testing.T) *harness {
 		Client: func() (*jellyfin.Client, string, error) {
 			return jellyfin.New(jf.URL, jellyfin.Device{ID: "dev1", Name: "test"}).WithToken("tok"), userID, nil
 		},
-		Hub:        hub,
-		RuntimeDir: t.TempDir(),
-		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		launch:     func(context.Context) (conn, error) { return m, nil },
+		Hub:          hub,
+		RuntimeDir:   t.TempDir(),
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		launch:       func(context.Context) (conn, error) { return m, nil },
+		sinkChannels: func() int { return 2 },
 	})
 	h := &harness{t: t, p: p, mpv: m, jf: jf, hub: sub, settings: &fakeSettings{}}
 	p.opts.Settings = h.settings
@@ -571,19 +627,69 @@ func TestTellsTheShellOnceTheResumePointIsSaved(t *testing.T) {
 	}
 }
 
-func TestVolumeLevelingFollowsTheSetting(t *testing.T) {
+func TestMeasuredLoudnessSetsAFixedGain(t *testing.T) {
 	h := newHarness(t)
+	jpn := loudness.Track{Item: episodeID, Source: "src1", Audio: 2}
+	ld := &fakeLoudness{lufs: map[loudness.Track]float64{jpn: -26}}
+	h.p.opts.Loudness = ld
 	h.settings.SetLevelVolume(true)
 	h.startPlaying()
-	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "af=%") || !strings.Contains(opts, "dynaudnorm") {
-		t.Errorf("loadfile options %q don't level the volume", opts)
+	// The 5.1 track is mixed to stereo before the gain (+6 dB to reach -20 LUFS) and the limiter.
+	opts := h.mpv.find("loadfile")[4].(string)
+	for _, want := range []string{"format=channels=stereo,@picouch:lavfi=[volume=volume=6.00dB", "alimiter"} {
+		if !strings.Contains(opts, want) {
+			t.Errorf("loadfile options %q lack %q", opts, want)
+		}
+	}
+	if strings.Contains(opts, "acompressor") {
+		t.Errorf("night mode is off but got %q", opts)
+	}
+	h.eventually("next episode prefetch", func() bool {
+		ld.mu.Lock()
+		defer ld.mu.Unlock()
+		return len(ld.prefetch) == 1 && ld.prefetch[0] == nextID
+	})
+
+	h.settings.SetNightMode(true)
+	h.p.ApplySettings()
+	h.sync()
+	if set := h.mpv.findProp("af"); set == nil || !strings.Contains(set[2].(string), "acompressor") {
+		t.Errorf("night mode sent %v", set)
 	}
 
 	h.settings.SetLevelVolume(false)
+	h.settings.SetNightMode(false)
 	h.p.ApplySettings()
 	h.sync()
-	if set := h.mpv.findProp("af"); set == nil || set[2] != "" {
-		t.Errorf("turning levelling off sent %v", set)
+	if set := h.mpv.findProp("af"); set == nil || set[2] != "format=channels=stereo" {
+		t.Errorf("turning both off sent %v", set)
+	}
+}
+
+func TestLoudnessMeasuredDuringPlaybackEasesIn(t *testing.T) {
+	h := newHarness(t)
+	ld := &fakeLoudness{}
+	h.p.opts.Loudness = ld
+	h.settings.SetLevelVolume(true)
+	h.startPlaying()
+	jpn := loudness.Track{Item: episodeID, Source: "src1", Audio: 2}
+	ld.mu.Lock()
+	asked := ld.measure
+	ld.mu.Unlock()
+	if len(asked) != 1 || asked[0] != jpn {
+		t.Fatalf("asked to measure %v", asked)
+	}
+	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "volume=volume=0.00dB") {
+		t.Errorf("unmeasured track should start at 0 dB: %q", opts)
+	}
+	h.p.LoudnessMeasured(loudness.Track{Item: "other", Source: "src1", Audio: 2}, -30)
+	h.p.LoudnessMeasured(jpn, -14)
+	h.eventually("gain eased to -6 dB", func() bool {
+		c := h.mpv.find("af-command")
+		return c != nil && c[3] == "-6.00dB"
+	})
+	if steps := h.mpv.count("af-command"); steps < 10 {
+		t.Errorf("gain changed in %d steps, want a ramp", steps)
 	}
 }
 
@@ -703,7 +809,7 @@ func TestPanelSettingsAndSync(t *testing.T) {
 	// Back leaves the panel for the row; Audio has the volume levelling switch.
 	h.keys("back", "right", "select")
 	v = h.view()
-	if got := strings.Join(labels(v.Panel.Items), ","); v.Panel.Title != "Audio" || !strings.Contains(got, "Even out volume,Audio sync") {
+	if got := strings.Join(labels(v.Panel.Items), ","); v.Panel.Title != "Audio" || !strings.Contains(got, "Even out volume,Night mode,Audio sync") {
 		t.Fatalf("audio panel %s: %s", v.Panel.Title, got)
 	}
 	// Focus starts on the track in use (Japanese, the second).
@@ -711,7 +817,7 @@ func TestPanelSettingsAndSync(t *testing.T) {
 	if !h.settings.LevelVolume() {
 		t.Error("the switch didn't turn levelling on")
 	}
-	if set := h.mpv.findProp("af"); set == nil || !strings.Contains(set[2].(string), "dynaudnorm") {
+	if set := h.mpv.findProp("af"); set == nil || !strings.Contains(set[2].(string), "volume=volume=") {
 		t.Errorf("af = %v", set)
 	}
 	if v := h.view(); v.Panel == nil {

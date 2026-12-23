@@ -15,8 +15,10 @@ export interface Profile {
 
 /** Device-wide preferences, shared by every profile. */
 export interface Settings {
-  /** Even out loudness between shows and scenes. */
+  /** Play every video and song at the same loudness (measured once per video). */
   levelVolume: boolean
+  /** Soften loud scenes and lift quiet ones in videos. */
+  nightMode: boolean
   /** "small", "" (normal), "large" or "larger"; picked in the player's Subtitles panel. */
   subtitleSize: string
 }

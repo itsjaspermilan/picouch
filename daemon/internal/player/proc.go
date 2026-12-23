@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itsjaspermilan/picouch/daemon/internal/loudness"
 	"github.com/itsjaspermilan/picouch/daemon/internal/mpv"
 )
 
@@ -78,6 +79,8 @@ func launchMPV(ctx context.Context, path, runtimeDir string, log *slog.Logger) (
 		"--cache=yes", "--demuxer-max-bytes=200MiB", "--demuxer-max-back-bytes=50MiB",
 		"--network-timeout=30", "--hr-seek=yes",
 		"--cursor-autohide=always", "--audio-display=no", "--ytdl=no",
+		// When surround is mixed down to stereo, keep dialogue up front.
+		"--audio-swresample-o=" + loudness.DialogueMix,
 		"--sub-font=Inter", "--sub-bold=yes", "--sub-font-size=46",
 		"--sub-border-size=2.5", "--sub-shadow-offset=1", "--sub-shadow-color=0/0.5",
 		"--msg-level=all=warn",

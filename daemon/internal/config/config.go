@@ -41,8 +41,10 @@ type State struct {
 	// Accents holds each profile's theme colour (#rrggbb) by Jellyfin user ID.
 	// Kept apart from Profiles so it survives signing out.
 	Accents map[string]string `json:"accents,omitempty"`
-	// VolumeLevelingOff turns off evening out loudness between and within videos.
+	// VolumeLevelingOff turns off playing every video and song at the same loudness.
 	VolumeLevelingOff bool `json:"volumeLevelingOff,omitempty"`
+	// NightMode softens loud scenes and lifts quiet ones in videos.
+	NightMode bool `json:"nightMode,omitempty"`
 	// SubtitleSize is the player's subtitle size; "" is normal.
 	SubtitleSize string `json:"subtitleSize,omitempty"`
 }

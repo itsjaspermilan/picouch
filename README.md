@@ -23,7 +23,9 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 - **Made for Jellyfin.** Resume and Next Up work properly, with skip intro/credits,
   trickplay thumbnails and hardware HEVC playback. The player has the controls you'd
   expect from a streaming app: subtitle and audio tracks, subtitle size and timing,
-  audio sync, playback speed, and an Up Next card.
+  audio sync, playback speed, and an Up Next card. Every show and film plays at the same
+  volume (each one is measured once, like ReplayGain), surround mixes keep dialogue
+  clear on stereo speakers, and Night mode tames loud scenes.
 - **Music too.** Browse your Jellyfin albums and artists, or shuffle everything. Music
   plays gaplessly in the background while you keep browsing, with the volume levelled
   between songs, and the TV remote's play/pause and skip keys control it.

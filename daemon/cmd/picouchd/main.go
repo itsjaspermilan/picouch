@@ -17,6 +17,7 @@ import (
 	"github.com/itsjaspermilan/picouch/daemon/internal/cec"
 	"github.com/itsjaspermilan/picouch/daemon/internal/config"
 	"github.com/itsjaspermilan/picouch/daemon/internal/events"
+	"github.com/itsjaspermilan/picouch/daemon/internal/loudness"
 	"github.com/itsjaspermilan/picouch/daemon/internal/player"
 	"github.com/itsjaspermilan/picouch/daemon/internal/server"
 	"github.com/itsjaspermilan/picouch/daemon/internal/web"
@@ -52,7 +53,16 @@ func main() {
 	if runtimeDir == "" {
 		runtimeDir = os.TempDir()
 	}
-	pl := player.New(player.Options{
+	var pl *player.Player
+	meter := loudness.New(loudness.Options{
+		Client:     api.UserClient,
+		MPVPath:    *mpvPath,
+		CachePath:  filepath.Join(filepath.Dir(*statePath), "loudness.json"),
+		RuntimeDir: runtimeDir,
+		Log:        slog.Default(),
+		Measured:   func(t loudness.Track, lufs float64) { pl.LoudnessMeasured(t, lufs) },
+	})
+	pl = player.New(player.Options{
 		Client:     api.UserClient,
 		Hub:        hub,
 		RuntimeDir: runtimeDir,
@@ -60,6 +70,7 @@ func main() {
 		Log:        slog.Default(),
 		Accent:     api.ActiveAccent,
 		Settings:   api,
+		Loudness:   meter,
 	})
 	api.Player = pl
 	music := player.NewMusic(player.MusicOptions{
@@ -109,6 +120,7 @@ func main() {
 		music.Run(ctx)
 		close(musicDone)
 	}()
+	go meter.Run(ctx)
 	go api.WatchRequests(ctx, time.Minute)
 	go tv.Run(ctx)
 	go wakeTVOnPlay(ctx, hub, tv)

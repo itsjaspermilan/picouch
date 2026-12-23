@@ -86,7 +86,7 @@ on `localhost:8099`; the VM forwards that port.
   ▲▼ move, OK picks, ▶ opens a submenu (Subtitles › Size), ◀▶ change a value (subtitle
   timing, audio sync; OK resets it) and Back goes up one level. Speed and sync are
   per-video (passed as loadfile options, so they reset with the next file); subtitle
-  size and "Even out volume" are device settings. Info shows what mpv is actually
+  size, "Even out volume" and "Night mode" are device settings. Info shows what mpv is actually
   doing (resolution, codec, hardware or software decoding, bitrate, dropped frames).
 - The OSD animates by redrawing: mpv renders overlays at a fixed time, so ASS `\fad`/`\t`
   don't run. While something moves (the bar fading, a panel sliding in, the play/pause
@@ -128,11 +128,30 @@ on `localhost:8099`; the VM forwards that port.
   whoever has focus. Use `var(--accent)` or `color-mix()` with it, never a fixed amber.
 - The player OSD (bar, Up Next, menu checks) uses the active profile's accent too.
 - Device-wide settings live at `GET/PUT /api/settings`
-  (`{"levelVolume": true, "subtitleSize": ""}`; PUT changes only the fields it sends;
-  sizes are `small`, `""`, `large` and `larger`). "Even out volume" (on by default) runs mpv's audio
-  through `dynaudnorm` with a 15 s window, which costs a few percent of a core;
-  `loudnorm` sounds similar but costs about 30% of a core on the Pi. Toggling it
-  applies to the video that's playing.
+  (`{"levelVolume": true, "nightMode": false, "subtitleSize": ""}`; PUT changes only the
+  fields it sends; sizes are `small`, `""`, `large` and `larger`). Changes apply to the
+  video that's playing.
+
+### Sound
+
+- **Even out volume** (on by default) plays every video at -20 LUFS with one fixed gain
+  per audio track, like ReplayGain, instead of riding the volume while it plays.
+  `internal/loudness` measures each track once (EBU R128 integrated loudness): Jellyfin
+  makes an audio-only Opus copy (`/Audio/{id}/stream.ogg`, up to 5.1) and a niced mpv
+  runs it through `ebur128` with `--ao-null-untimed`, about 20 s for a 22-minute episode.
+  Results are cached in `loudness.json` next to the state file, keyed by item, media
+  source and audio stream. What's playing is measured first, then the next episode,
+  then Continue Watching, Next Up and recently added (scanned every 20 minutes).
+  Gain is clamped to -15…+8 dB. A track measured while it plays eases to its gain over
+  2 s with `af-command`; an unmeasured one plays at 0 dB. Failures are retried after 6 h.
+- The player's af chain is `format=channels=stereo` (only for surround tracks when
+  PipeWire's default sink, from `wpctl inspect`, is stereo), then one lavfi graph
+  labelled `@picouch`: `volume` (the gain), `acompressor` (Night mode) and `alimiter`
+  so boosts can't clip. mpv runs with `--audio-swresample-o=center_mix_level=1,surround_mix_level=0.5`,
+  so 5.1 is mixed to stereo with the centre (dialogue) channel at full level and the
+  surrounds at -6 dB. The measurement uses the same mix.
+- **Night mode** (off by default) compresses above -26 dBFS at 3:1 and lifts everything 6 dB.
+- Music uses each song's Jellyfin `NormalizationGain` instead (see Music).
 
 ## Seerr
 

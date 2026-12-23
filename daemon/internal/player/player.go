@@ -11,7 +11,9 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/itsjaspermilan/picouch/daemon/internal/events"
 	"github.com/itsjaspermilan/picouch/daemon/internal/jellyfin"
+	"github.com/itsjaspermilan/picouch/daemon/internal/loudness"
 	"github.com/itsjaspermilan/picouch/daemon/internal/mpv"
 )
 
@@ -43,6 +46,11 @@ type Options struct {
 	Accent func() string
 	// Settings holds the device-wide preferences the player reads and changes.
 	Settings Settings
+	// Loudness has each video's measured loudness, for evening out volume.
+	Loudness Loudness
+
+	// sinkChannels is how many channels the sound output has (0 if unknown).
+	sinkChannels func() int
 
 	launch func(ctx context.Context) (conn, error)
 	now    func() time.Time
@@ -50,12 +58,25 @@ type Options struct {
 
 // Settings are device-wide preferences, saved by the daemon.
 type Settings interface {
-	// LevelVolume reports whether to even out loudness between and within videos.
+	// LevelVolume reports whether to play every video at the same loudness.
 	LevelVolume() bool
 	SetLevelVolume(on bool) error
+	// NightMode reports whether to soften loud scenes and lift quiet ones.
+	NightMode() bool
+	SetNightMode(on bool) error
 	// SubtitleSize is one of the SubtitleSizes names ("" means normal).
 	SubtitleSize() string
 	SetSubtitleSize(size string) error
+}
+
+// Loudness knows how loud each video's audio tracks are.
+type Loudness interface {
+	// Lookup returns a measured loudness in LUFS.
+	Lookup(t loudness.Track) (float64, bool)
+	// Measure measures a track as soon as possible.
+	Measure(t loudness.Track)
+	// Prefetch measures items' default tracks when there's time.
+	Prefetch(itemIDs ...string)
 }
 
 // State is what the shell knows about playback.
@@ -107,7 +128,11 @@ type session struct {
 	method      string
 	url         string
 	start       float64
-	audio, sub  int // Jellyfin stream indexes; -1 is none
+	audio, sub  int     // Jellyfin stream indexes; -1 is none
+	gain        float64 // dB that brings this audio track to loudness.Target
+	gainGen     int     // bumped whenever the gain is reset, to stop a ramp in progress
+	downmix     bool    // mix a surround track to stereo in our filters, before the limiter
+	stereoOut   bool    // the sound output is stereo
 	title, ctx  string
 
 	segments  []jellyfin.Segment
@@ -167,6 +192,9 @@ func New(opts Options) *Player {
 	}
 	if opts.now == nil {
 		opts.now = time.Now
+	}
+	if opts.sinkChannels == nil {
+		opts.sinkChannels = defaultSinkChannels
 	}
 	if opts.launch == nil {
 		opts.launch = func(ctx context.Context) (conn, error) {
@@ -517,6 +545,8 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 	}
 	s.trick = pickTrickplay(item, src.ID)
 	s.title, s.ctx = describe(item)
+	s.stereoOut = p.opts.sinkChannels() == 2
+	p.tuneAudio(s)
 	return s, nil
 }
 
@@ -574,9 +604,8 @@ func (p *Player) load() {
 		"sub-delay="+fmtFloat(s.subDelay),
 		"audio-delay="+fmtFloat(s.audioDelay),
 		"sub-scale="+fmtFloat(p.subtitleScale()))
-	if p.levelVolume() {
-		opts = append(opts, "af="+optValue(levelFilter))
-	}
+	// Always per file, so a chain changed while this plays can't carry its gain to the next video.
+	opts = append(opts, "af="+optValue(p.audioFilter(s)))
 	res, err := p.command("loadfile", s.url, "replace", -1, strings.Join(opts, ","))
 	if err != nil {
 		p.fail("The player couldn't open this video")
@@ -590,14 +619,121 @@ func (p *Player) load() {
 	go p.fetchExtras(s)
 }
 
-// levelFilter evens out loudness. Gain follows a 15 s window, so it brings quiet
-// and loud shows (and scenes) to a similar level without pumping on every
-// explosion; it costs a few percent of a core on the Pi, unlike loudnorm's 30%.
-const levelFilter = "lavfi=[dynaudnorm=f=500:g=31:p=0.9:m=10]"
+// nightFilter is Night mode: a gentle compressor that softens loud scenes by
+// up to a third above -26 dBFS and lifts everything 6 dB, so dialogue and
+// explosions end up closer together.
+const nightFilter = "acompressor=threshold=0.05:ratio=3:attack=10:release=300:knee=4:makeup=2"
+
+// limiter keeps boosted audio from clipping. It only acts on peaks.
+const limiter = "alimiter=limit=0.94:attack=5:release=80:level=disabled"
+
+// gainFilter is the label of our lavfi filter in mpv's af chain, so its gain
+// can change without rebuilding the chain (which would drop a little audio).
+const gainFilter = "picouch"
 
 func (p *Player) levelVolume() bool {
 	return p.opts.Settings != nil && p.opts.Settings.LevelVolume()
 }
+
+func (p *Player) nightMode() bool {
+	return p.opts.Settings != nil && p.opts.Settings.NightMode()
+}
+
+// tuneAudio works out the gain and mixing for the session's audio track.
+func (p *Player) tuneAudio(s *session) {
+	t := loudness.Track{Item: s.item.ID, Source: s.src.ID, Audio: s.audio}
+	s.gain = 0
+	s.gainGen++
+	if p.opts.Loudness != nil && s.audio >= 0 {
+		if lufs, ok := p.opts.Loudness.Lookup(t); ok {
+			s.gain = loudness.Gain(lufs)
+		} else {
+			p.opts.Loudness.Measure(t)
+		}
+	}
+	s.downmix = s.stereoOut && audioChannels(s.src, s.audio) > 2
+}
+
+func audioChannels(src jellyfin.MediaSource, index int) int {
+	for _, st := range src.MediaStreams {
+		if st.Index == index && st.Type == "Audio" {
+			return st.Channels
+		}
+	}
+	return 0
+}
+
+// audioFilter is mpv's af chain for the session: mixing surround down to
+// stereo with clear dialogue, the fixed gain from the track's measured
+// loudness, Night mode, and a limiter whenever any of those raise the level.
+func (p *Player) audioFilter(s *session) string {
+	var chain, graph []string
+	if s.downmix {
+		chain = append(chain, "format=channels=stereo")
+	}
+	level, night := p.levelVolume(), p.nightMode()
+	if level {
+		graph = append(graph, "volume=volume="+gainArg(s.gain)+":precision=float")
+	}
+	if night {
+		graph = append(graph, nightFilter)
+	}
+	if level || night {
+		graph = append(graph, limiter)
+		chain = append(chain, "@"+gainFilter+":lavfi=["+strings.Join(graph, ",")+"]")
+	}
+	return strings.Join(chain, ",")
+}
+
+func gainArg(db float64) string { return strconv.FormatFloat(db, 'f', 2, 64) + "dB" }
+
+// LoudnessMeasured applies a measurement that arrived while its track is
+// playing, easing the volume to the new level over a couple of seconds.
+func (p *Player) LoudnessMeasured(t loudness.Track, lufs float64) {
+	p.post(func() {
+		s := p.s
+		if s == nil || s.item.ID != t.Item || s.src.ID != t.Source || s.audio != t.Audio {
+			return
+		}
+		from, to := s.gain, loudness.Gain(lufs)
+		s.gain = to
+		s.gainGen++
+		gen := s.gainGen
+		if !p.levelVolume() || math.Abs(to-from) < 0.1 {
+			return
+		}
+		go func() {
+			const steps = 20
+			for i := 1; i <= steps; i++ {
+				time.Sleep(100 * time.Millisecond)
+				v := from + (to-from)*float64(i)/steps
+				p.post(func() {
+					if p.s == s && s.gainGen == gen && p.levelVolume() {
+						_, _ = p.command("af-command", gainFilter, "volume", gainArg(v), "volume")
+					}
+				})
+			}
+		}()
+	})
+}
+
+// defaultSinkChannels asks PipeWire how many channels the sound output has.
+func defaultSinkChannels() int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "wpctl", "inspect", "@DEFAULT_AUDIO_SINK@").Output()
+	if err != nil {
+		return 0
+	}
+	m := sinkChannelsRe.FindSubmatch(out)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(string(m[1]))
+	return n
+}
+
+var sinkChannelsRe = regexp.MustCompile(`audio\.channels = "(\d+)"`)
 
 func (p *Player) subtitleScale() float64 {
 	if p.opts.Settings == nil {
@@ -618,11 +754,7 @@ func (p *Player) ApplySettings() {
 }
 
 func (p *Player) applyAudioFilter() {
-	af := ""
-	if p.levelVolume() {
-		af = levelFilter
-	}
-	_, _ = p.command("set_property", "af", af)
+	_, _ = p.command("set_property", "af", p.audioFilter(p.s))
 }
 
 func fmtFloat(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
@@ -644,6 +776,9 @@ func (p *Player) fetchExtras(s *session) {
 	var img image.Image
 	if s.item.Type == "Episode" && s.item.SeriesID != "" {
 		next, err = s.jf.NextEpisode(ctx, s.userID, s.item.SeriesID, s.item.ID)
+		if next != nil && p.opts.Loudness != nil {
+			p.opts.Loudness.Prefetch(next.ID)
+		}
 		if err != nil {
 			p.opts.Log.Debug("no next episode", "err", err)
 		}
@@ -1184,6 +1319,8 @@ func (p *Player) setAudio(t track) {
 	if id := mpvTrackID(s.src, t.Index); id > 0 {
 		_, _ = p.command("set_property", "aid", id)
 	}
+	p.tuneAudio(s)
+	p.applyAudioFilter()
 	p.reportProgress("AudioTrackChange")
 }
 

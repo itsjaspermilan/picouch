@@ -425,6 +425,13 @@ func (p *Player) audioPanel() *panel {
 				}
 				p.applyAudioFilter()
 			}})
+			night := p.nightMode()
+			out = append(out, item{kind: itemToggle, label: "Night mode", on: night, do: func() {
+				if err := p.opts.Settings.SetNightMode(!night); err != nil {
+					p.opts.Log.Warn("cannot save night mode", "err", err)
+				}
+				p.applyAudioFilter()
+			}})
 		}
 		out = append(out, item{kind: itemStep, label: "Audio sync", value: delayLabel(s.audioDelay),
 			gap: p.opts.Settings == nil, hint: "◀ earlier · later ▶ · OK resets",

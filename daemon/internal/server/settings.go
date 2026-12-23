@@ -11,13 +11,14 @@ import (
 // player's own panels both change them.
 type settings struct {
 	LevelVolume bool `json:"levelVolume"`
+	NightMode   bool `json:"nightMode"`
 	// SubtitleSize is one of player.SubtitleSizes ("" is normal).
 	SubtitleSize string `json:"subtitleSize"`
 }
 
 func (s *Server) currentSettings() settings {
 	st := s.Store.Get()
-	return settings{LevelVolume: !st.VolumeLevelingOff, SubtitleSize: st.SubtitleSize}
+	return settings{LevelVolume: !st.VolumeLevelingOff, NightMode: st.NightMode, SubtitleSize: st.SubtitleSize}
 }
 
 // LevelVolume reports whether the player should even out loudness.
@@ -27,6 +28,17 @@ func (s *Server) LevelVolume() bool { return s.currentSettings().LevelVolume }
 func (s *Server) SetLevelVolume(on bool) error {
 	return s.Store.Update(func(st *config.State) error {
 		st.VolumeLevelingOff = !on
+		return nil
+	})
+}
+
+// NightMode reports whether the player softens loud scenes.
+func (s *Server) NightMode() bool { return s.currentSettings().NightMode }
+
+// SetNightMode saves whether the player softens loud scenes.
+func (s *Server) SetNightMode(on bool) error {
+	return s.Store.Update(func(st *config.State) error {
+		st.NightMode = on
 		return nil
 	})
 }
@@ -50,6 +62,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		LevelVolume  *bool   `json:"levelVolume"`
+		NightMode    *bool   `json:"nightMode"`
 		SubtitleSize *string `json:"subtitleSize"`
 	}
 	if err := readJSON(r, &req); err != nil || (req.SubtitleSize != nil && !player.ValidSubtitleSize(*req.SubtitleSize)) {
@@ -60,6 +73,9 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 		if req.LevelVolume != nil {
 			st.VolumeLevelingOff = !*req.LevelVolume
 		}
+		if req.NightMode != nil {
+			st.NightMode = *req.NightMode
+		}
 		if req.SubtitleSize != nil {
 			st.SubtitleSize = *req.SubtitleSize
 		}
@@ -69,7 +85,7 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save settings")
 		return
 	}
-	if (req.LevelVolume != nil || req.SubtitleSize != nil) && s.Player != nil {
+	if (req.LevelVolume != nil || req.NightMode != nil || req.SubtitleSize != nil) && s.Player != nil {
 		s.Player.ApplySettings()
 	}
 	if req.LevelVolume != nil && s.Music != nil {
