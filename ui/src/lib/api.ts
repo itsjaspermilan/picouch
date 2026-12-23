@@ -35,6 +35,8 @@ export interface YouTubeState {
   visible: boolean
   loading: boolean
   profile?: string
+  /** Profiles signed in to YouTube. */
+  signedIn?: string[]
 }
 
 export class ApiError extends Error {

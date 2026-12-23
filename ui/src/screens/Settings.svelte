@@ -14,9 +14,36 @@
   const focusedName = $derived(ACCENTS.find((a) => a.color === (focused ?? saved))?.name ?? '')
 
   let device = $state<Settings | null>(null)
-  onMount(async () => {
-    device = await api.settings().catch(() => null)
+  let youtubeSignedIn = $state(false)
+  let confirmSignOut = $state(false)
+  let confirmTimer: ReturnType<typeof setTimeout> | undefined
+  onMount(() => {
+    api.settings().then((s) => (device = s)).catch(() => {})
+    api
+      .youtube()
+      .then((s) => (youtubeSignedIn = !!session.profile && !!s.signedIn?.includes(session.profile.id)))
+      .catch(() => {})
+    return () => clearTimeout(confirmTimer)
   })
+
+  // Signing out deletes this profile's YouTube data, so it takes a second press.
+  async function signOutYouTube() {
+    if (!confirmSignOut) {
+      confirmSignOut = true
+      clearTimeout(confirmTimer)
+      confirmTimer = setTimeout(() => (confirmSignOut = false), 4000)
+      return
+    }
+    clearTimeout(confirmTimer)
+    confirmSignOut = false
+    try {
+      await api.signOutYouTube()
+      youtubeSignedIn = false
+      toast.show(`Signed ${session.profile?.name ?? 'you'} out of YouTube`)
+    } catch (e) {
+      toast.show((e as Error).message)
+    }
+  }
 
   async function toggle(key: 'levelVolume' | 'nightMode') {
     if (!device) return
@@ -103,12 +130,28 @@
       </button>
     </div>
   {/if}
+
+  {#if youtubeSignedIn}
+    <div class="group">
+      <h2>YouTube</h2>
+      <p class="hint">Signed in with {session.profile?.name}’s Google account.</p>
+      <button class={['toggle', { danger: confirmSignOut }]} {@attach focusable({ onSelect: signOutYouTube })}>
+        <span class="label">
+          <strong>{confirmSignOut ? 'Press again to sign out' : 'Sign out of YouTube'}</strong>
+          <span>Removes the account, history and settings YouTube keeps on this TV.</span>
+        </span>
+      </button>
+    </div>
+  {/if}
 </section>
 
 <style>
   .settings {
     height: 100%;
     box-sizing: border-box;
+    overflow-y: auto;
+    scrollbar-width: none;
+    scroll-padding: var(--safe-y) 0;
     padding: calc(var(--safe-y) * 1.5) var(--safe-x);
     display: flex;
     flex-direction: column;
@@ -200,6 +243,9 @@
     transform: scale(1.03);
     background: var(--surface-strong);
     box-shadow: 0 0 0 4px var(--text);
+  }
+  .toggle.danger strong {
+    color: #ff6b6b;
   }
   .label {
     display: flex;

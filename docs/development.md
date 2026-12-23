@@ -196,12 +196,18 @@ needs to have been imported into Seerr (or Seerr must allow new Jellyfin sign-in
 
 ## YouTube
 
-The YouTube tab opens YouTube's TV app (`youtube.com/tv`) in a separate Chromium
-that `picouchd` starts and controls over `--remote-debugging-pipe` (no open port).
+On the YouTube tab, Down (or OK) opens YouTube's TV app (`youtube.com/tv`): the
+red tile grows to fill the screen and stays there until YouTube has loaded, then
+shrinks back when you return. It runs in a separate Chromium that `picouchd` starts
+and controls over `--remote-debugging-pipe` (no open port).
 
 - Each profile has its own browser data in `~/.local/share/picouch/youtube/<profile id>`,
   so everyone keeps their own Google account and Premium. Sign in with the code on
-  screen at yt.be/activate. "Sign out of YouTube" deletes that directory.
+  screen at yt.be/activate. Settings → "Sign out of YouTube" deletes that directory.
+- After YouTube loads and whenever you leave it, `picouchd` checks whether YouTube
+  holds an account (its `available-identities` in local storage) and keeps a
+  `.picouch-signed-in` marker in the profile's directory. The tab's wording and the
+  Settings entry follow it (`signedIn` in the state).
 - The browser identifies as Cobalt, YouTube's own TV runtime; that is what gets the
   current TV app with phone sign-in (older TV identities show "This device no longer
   fully supports YouTube"). A small script catches leaving: Back in the sidebar of

@@ -3,6 +3,9 @@ package youtube
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -21,6 +24,8 @@ type fakeBrowser struct {
 	once  sync.Once
 	// hold, when set, keeps Close from returning until it is closed (a slow shutdown).
 	hold chan struct{}
+	// signedIn is what YouTube's page answers when asked for its accounts.
+	signedIn bool
 }
 
 func newFakeBrowser(dir string) *fakeBrowser {
@@ -33,9 +38,17 @@ func (b *fakeBrowser) Call(ctx context.Context, session, method string, params, 
 	if p, ok := params.(map[string]any); ok && method == "Input.dispatchKeyEvent" {
 		entry += " " + p["type"].(string) + " " + p["key"].(string)
 	}
+	var reply string
+	if p, ok := params.(map[string]any); ok && method == "Runtime.evaluate" {
+		if p["expression"] == signedInCheck {
+			entry += " signin"
+			reply = fmt.Sprintf(`{"result":{"type":"boolean","value":%t}}`, b.signedIn)
+		} else {
+			entry += " script"
+		}
+	}
 	b.calls = append(b.calls, entry)
 	b.mu.Unlock()
-	var reply string
 	switch method {
 	case "Target.getTargets":
 		reply = `{"targetInfos":[{"targetId":"W","type":"service_worker"},{"targetId":"T1","type":"page"}]}`
@@ -165,7 +178,7 @@ func TestBackOnYouTubeHomeReturnsToShellAndKeepsItRunning(t *testing.T) {
 	if st := h.app.State(); st.Visible || !st.Running {
 		t.Errorf("state = %+v, want hidden but running", st)
 	}
-	eventually(t, "pause", func() bool { return len(b.called("Runtime.evaluate")) == 1 })
+	eventually(t, "pause", func() bool { return len(b.called("Runtime.evaluate script")) == 1 })
 
 	// Coming back reuses the same browser, straight onto its workspace.
 	_ = h.app.Open("jasper")
@@ -232,4 +245,39 @@ func TestSwitchingProfileWaitsForOldBrowserWithoutBlockingState(t *testing.T) {
 		t.Errorf("state %+v, dirs %s %s", st, old.dir, h.browser(1).dir)
 	}
 	h.app.Close()
+}
+
+func TestSignInIsRememberedPerProfile(t *testing.T) {
+	h := newHarness(t)
+	_ = h.app.Open("jasper")
+	b := h.browser(0)
+	eventually(t, "navigation", func() bool { return len(b.called("Page.navigate")) == 1 })
+	b.events <- cdp.Event{Method: "Page.loadEventFired", SessionID: "S1"}
+	eventually(t, "check on load", func() bool { return len(b.called("Runtime.evaluate signin")) == 1 })
+	if st := h.app.State(); len(st.SignedIn) != 0 {
+		t.Fatalf("signed in before signing in: %+v", st)
+	}
+
+	// Signing in happens inside YouTube; leaving it notices.
+	b.mu.Lock()
+	b.signedIn = true
+	b.mu.Unlock()
+	h.app.Hide()
+	eventually(t, "signed in", func() bool { return slices.Equal(h.app.State().SignedIn, []string{"jasper"}) })
+
+	// A restarted daemon still knows, from the marker in the profile directory.
+	again := New(Options{DataDir: h.app.opts.DataDir})
+	if got := again.State().SignedIn; !slices.Equal(got, []string{"jasper"}) {
+		t.Errorf("after restart signedIn = %v", got)
+	}
+
+	if err := h.app.Forget("jasper"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.app.State().SignedIn; len(got) != 0 {
+		t.Errorf("after sign-out signedIn = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(h.app.opts.DataDir, "jasper")); !os.IsNotExist(err) {
+		t.Errorf("profile directory left behind: %v", err)
+	}
 }

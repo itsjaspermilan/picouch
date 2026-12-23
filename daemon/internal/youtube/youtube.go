@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,6 +38,17 @@ const (
 	readyTimeout = 8 * time.Second
 	// exitTimeout outlasts the browser's own shutdown (Browser.close, then SIGKILL).
 	exitTimeout = 10 * time.Second
+
+	// signedInMarker in a profile's browser directory records that it is signed in to YouTube,
+	// so the shell knows before YouTube has run since the daemon started.
+	signedInMarker = ".picouch-signed-in"
+	// signedInCheck asks YouTube's TV app whether it holds any Google account.
+	signedInCheck = `(() => {
+  try {
+    const v = JSON.parse(localStorage.getItem('yt.leanback.default::available-identities') || 'null');
+    return !!(v && v.data && Object.keys(v.data).length);
+  } catch (e) { return false; }
+})()`
 )
 
 // tizenShim catches YouTube leaving: Back in the home screen's sidebar, or
@@ -105,6 +117,8 @@ type State struct {
 	Visible bool   `json:"visible"`
 	Loading bool   `json:"loading"`
 	Profile string `json:"profile,omitempty"`
+	// SignedIn lists the profiles signed in to YouTube.
+	SignedIn []string `json:"signedIn"`
 }
 
 type App struct {
@@ -118,6 +132,7 @@ type App struct {
 	visible bool
 	// lastExit is closed once the previous browser has exited, so its profile directory is free again.
 	lastExit <-chan struct{}
+	signedIn map[string]bool
 }
 
 type instance struct {
@@ -137,7 +152,15 @@ func New(opts Options) *App {
 	}
 	closed := make(chan struct{})
 	close(closed)
-	return &App{opts: opts, lastExit: closed}
+	a := &App{opts: opts, lastExit: closed, signedIn: map[string]bool{}}
+	if entries, err := os.ReadDir(opts.DataDir); err == nil {
+		for _, e := range entries {
+			if _, err := os.Stat(filepath.Join(opts.DataDir, e.Name(), signedInMarker)); err == nil {
+				a.signedIn[e.Name()] = true
+			}
+		}
+	}
+	return a
 }
 
 var profileIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -204,6 +227,8 @@ func (a *App) hideLocked() {
 	a.showLocked(ShellWorkspace)
 	if inst := a.cur; inst != nil && inst.ready {
 		go a.eval(inst.b, inst.session, `document.querySelectorAll('video').forEach((v) => v.pause())`)
+		// Leaving YouTube is when someone has just signed in (or out).
+		go a.checkSignIn(inst)
 	}
 	a.publishLocked()
 }
@@ -255,7 +280,16 @@ func (a *App) Forget(profile string) error {
 	case <-time.After(exitTimeout):
 		return errors.New("youtube: browser did not exit")
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if a.signedIn[profile] {
+		delete(a.signedIn, profile)
+		a.publishLocked()
+	}
+	a.mu.Unlock()
+	return nil
 }
 
 // CloseUnless quits YouTube when it is running for anyone but profile (after a profile switch).
@@ -284,7 +318,11 @@ func (a *App) State() State {
 }
 
 func (a *App) stateLocked() State {
-	st := State{Visible: a.visible}
+	st := State{Visible: a.visible, SignedIn: []string{}}
+	for p := range a.signedIn {
+		st.SignedIn = append(st.SignedIn, p)
+	}
+	slices.Sort(st.SignedIn)
 	if a.cur != nil {
 		st.Running = true
 		st.Loading = !a.cur.ready
@@ -378,6 +416,44 @@ func (a *App) eval(b browser, session, expr string) {
 	_ = b.Call(ctx, session, "Runtime.evaluate", map[string]any{"expression": expr}, nil)
 }
 
+// checkSignIn records whether inst's profile is signed in to YouTube.
+func (a *App) checkSignIn(inst *instance) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var res struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	err := inst.b.Call(ctx, inst.session, "Runtime.evaluate",
+		map[string]any{"expression": signedInCheck, "returnByValue": true}, &res)
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A browser being stopped or forgotten no longer speaks for its profile.
+	if a.cur != inst || a.signedIn[inst.profile] == res.Result.Value {
+		return
+	}
+	dir := filepath.Join(a.opts.DataDir, inst.profile)
+	marker := filepath.Join(dir, signedInMarker)
+	if res.Result.Value {
+		a.signedIn[inst.profile] = true
+		err := os.MkdirAll(dir, 0o700)
+		if err == nil {
+			err = os.WriteFile(marker, nil, 0o600)
+		}
+		if err != nil {
+			a.opts.Log.Warn("cannot record YouTube sign-in", "err", err)
+		}
+	} else {
+		delete(a.signedIn, inst.profile)
+		_ = os.Remove(marker)
+	}
+	a.publishLocked()
+}
+
 // run prepares the page, then follows the browser until it exits.
 func (a *App) run(inst *instance) {
 	session, err := a.attach(inst.b)
@@ -437,6 +513,7 @@ func (a *App) markReady(inst *instance, session string) {
 		a.showLocked(Workspace)
 	}
 	a.publishLocked()
+	go a.checkSignIn(inst)
 }
 
 // attach finds the browser's tab, installs the Tizen shim and opens YouTube.
