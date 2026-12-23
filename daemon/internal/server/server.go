@@ -33,6 +33,8 @@ type Options struct {
 	YouTube YouTube
 	// CEC controls the TV over HDMI; nil disables it.
 	CEC CEC
+	// Updates installs system updates; nil disables it.
+	Updates Updates
 }
 
 type Server struct {
@@ -130,6 +132,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/youtube/account", s.youtubeSignOut)
 	mux.HandleFunc("GET /api/cec", s.cecState)
 	mux.HandleFunc("POST /api/tv/power", s.tvPower)
+
+	mux.HandleFunc("GET /api/system/updates", s.updatesState)
+	mux.HandleFunc("POST /api/system/updates", s.installUpdates)
 
 	mux.Handle("GET /", http.FileServerFS(s.UI))
 	return s.guardRemote(mux)

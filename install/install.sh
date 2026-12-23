@@ -56,7 +56,7 @@ log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon unattended-upgrades \
+	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon unattended-upgrades polkitd \
 	pipewire pipewire-pulse wireplumber rtkit \
 	fonts-inter fonts-jetbrains-mono fonts-noto-core fonts-noto-color-emoji >/dev/null
 
@@ -200,6 +200,7 @@ for f in /usr/lib/chromium/chromium /usr/bin/mpv /usr/bin/sway; do
 	[ -e "$f" ] && [ "$(stat -c %Y "$f")" -gt "$boot" ] && need="$need ${f##*/}"
 done
 [ -n "$need" ] || exit 0
+systemctl is-active --quiet picouch-update.service && exit 0
 player=$(curl -fsS --max-time 5 http://127.0.0.1:8099/api/player 2>/dev/null)
 if [ -n "$player" ] && ! echo "$player" | grep -q '"state":"\(idle\|error\)"'; then
 	echo "Reboot needed ($need), but something is playing; trying again tomorrow"
@@ -230,6 +231,83 @@ WantedBy=timers.target
 EOF
 systemctl daemon-reload
 systemctl enable --now picouch-reboot.timer >/dev/null 2>&1
+
+log "Letting PiCouch install updates (Settings → Updates)"
+# Runs as root; picouchd starts it through the polkit rule below and follows the
+# status file. It installs everything pending, then restarts the Pi.
+cat >/usr/local/sbin/picouch-update <<'EOF'
+#!/bin/bash
+set -u
+dir=/run/picouch-update
+log=/var/log/picouch-update.log
+install -d -m 0755 "$dir"
+status() { # phase percent [detail]
+	printf '{"phase":"%s","percent":%s,"detail":"%s"}\n' "$1" "$2" "${3:-}" >"$dir/status.tmp"
+	mv "$dir/status.tmp" "$dir/status.json"
+}
+scale() { # percent offset factor
+	awk -v p="$1" -v o="$2" -v f="$3" 'BEGIN { printf "%.1f", o + p * f }'
+}
+fail() {
+	status failed 0 "$1"
+	echo "Update failed: $1" >>"$log"
+	exit 1
+}
+exec 9>>"$log"
+echo "== $(date -Is) update started" >&9
+status checking 0
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+apt-get -q -o DPkg::Lock::Timeout=600 update >&9 2>&1 || fail "Couldn't reach the update servers"
+# apt reports progress on fd 3: "dlstatus:n:percent:what" while downloading,
+# "pmstatus:package:percent:what" while installing. Downloads count as the first 30%.
+{
+	apt-get -y -q -o DPkg::Lock::Timeout=600 -o APT::Status-Fd=3 \
+		-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+		full-upgrade 3>&1 1>&9 2>&9
+	echo "done:$?"
+} | while IFS= read -r line; do
+	IFS=: read -r -a f <<<"$line"
+	case "${f[0]}" in
+	dlstatus) status downloading "$(scale "${f[2]}" 0 0.3)" ;;
+	pmstatus)
+		# The package may carry its architecture ("libc6:arm64:42.8:…").
+		pct=${f[2]}
+		[[ $pct =~ ^[0-9.]+$ ]] || pct=${f[3]}
+		status installing "$(scale "$pct" 30 0.7)" "${f[1]//[^A-Za-z0-9.+-]/}"
+		;;
+	done) [ "${f[1]}" = 0 ] || exit 1 ;;
+	esac
+done || fail "Installing the updates failed"
+apt-get -q -y autoremove >&9 2>&1 || true
+status restarting 100
+echo "== $(date -Is) update done, restarting" >&9
+sleep 3
+systemctl reboot
+EOF
+chmod 0755 /usr/local/sbin/picouch-update
+cat >/etc/systemd/system/picouch-update.service <<'EOF'
+[Unit]
+Description=Install updates and restart (started from PiCouch's Settings)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/picouch-update
+EOF
+install -d -m 0755 /etc/polkit-1/rules.d
+cat >/etc/polkit-1/rules.d/50-picouch.rules <<EOF
+// PiCouch may start its update service, nothing else.
+polkit.addRule(function(action, subject) {
+	if (action.id == "org.freedesktop.systemd1.manage-units" &&
+	    action.lookup("unit") == "picouch-update.service" &&
+	    action.lookup("verb") == "start" &&
+	    subject.user == "$PICOUCH_USER") {
+		return polkit.Result.YES;
+	}
+});
+EOF
+systemctl daemon-reload
 
 log "Configuring auto-login (greetd)"
 SESSION_ENV=""

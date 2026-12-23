@@ -46,6 +46,14 @@ Chromium, mpv or sway since boot) and nothing is playing; otherwise it tries the
 next night. Logs: `journalctl -u picouch-reboot` and
 `/var/log/unattended-upgrades/`.
 
+`picouchd` also checks for pending updates (`apt-get -s full-upgrade`, every 3 hours)
+and shows them in Settings → Updates, with a dot on the settings button. "Update and
+restart" calls `POST /api/system/updates`, which starts `picouch-update.service`
+(allowed for the PiCouch user by `/etc/polkit-1/rules.d/50-picouch.rules`). The
+service runs `/usr/local/sbin/picouch-update`, writes progress to
+`/run/picouch-update/status.json` (shown full-screen on the TV) and reboots when done.
+Log: `/var/log/picouch-update.log`.
+
 For quick UI work, run `npm run dev` in `ui/`. Vite proxies `/api` to a `picouchd`
 on `localhost:8099`; the VM forwards that port.
 

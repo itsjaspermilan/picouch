@@ -6,6 +6,7 @@
   import { session } from '../lib/session.svelte'
   import { ACCENTS, DEFAULT_ACCENT, restoreAccent, showAccent } from '../lib/theme'
   import { toast } from '../lib/toast.svelte'
+  import { updates } from '../lib/updates.svelte'
   import Avatar from '../components/Avatar.svelte'
 
   // svelte-ignore state_referenced_locally
@@ -18,6 +19,7 @@
   let confirmSignOut = $state(false)
   let confirmTimer: ReturnType<typeof setTimeout> | undefined
   onMount(() => {
+    updates.refresh()
     api.settings().then((s) => (device = s)).catch(() => {})
     api
       .youtube()
@@ -40,6 +42,31 @@
       await api.signOutYouTube()
       youtubeSignedIn = false
       toast.show(`Signed ${session.profile?.name ?? 'you'} out of YouTube`)
+    } catch (e) {
+      toast.show((e as Error).message)
+    }
+  }
+
+  const u = $derived(updates.state)
+  const updateSummary = $derived.by(() => {
+    if (u.count === 0) return 'Updates are installed and take effect after a restart.'
+    const n = u.count === 1 ? '1 update is ready' : `${u.count} updates are ready`
+    if (u.security === 0) return `${n}.`
+    if (u.security === u.count) return `${n}, all security fixes.`
+    return `${n}, including ${u.security === 1 ? 'a security fix' : `${u.security} security fixes`}.`
+  })
+  const checked = $derived.by(() => {
+    if (!u.checkedAt) return ''
+    const mins = Math.round((Date.now() - Date.parse(u.checkedAt)) / 60000)
+    if (mins < 2) return 'Checked just now'
+    if (mins < 60) return `Checked ${mins} minutes ago`
+    const hours = Math.round(mins / 60)
+    return `Checked ${hours === 1 ? 'an hour' : `${hours} hours`} ago`
+  })
+
+  async function installUpdates() {
+    try {
+      await updates.install()
     } catch (e) {
       toast.show((e as Error).message)
     }
@@ -77,6 +104,31 @@
   }
 </script>
 
+{#snippet updatesGroup()}
+  <div class="group">
+    <h2>Updates</h2>
+    {#if updates.pending}
+      <p class="hint">{updateSummary}</p>
+      <button class="toggle update" {@attach focusable({ onSelect: installUpdates, autofocus: true })}>
+        <span class="label">
+          <strong>{u.count > 0 ? 'Update and restart' : 'Restart now'}</strong>
+          <span>{u.count > 0 ? 'Takes a few minutes. PiCouch restarts by itself when it’s done.' : 'Takes about a minute.'}</span>
+        </span>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 10.6 5.4l5.6 5.6H4v2h12.2l-5.6 5.6L12 20l8-8z" /></svg>
+      </button>
+    {:else}
+      <p class="hint">PiCouch installs security fixes by itself and restarts at night when needed.</p>
+      <div class="uptodate">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6 11-11-1.4-1.4z" /></svg>
+        <span class="label">
+          <strong>{u.progress?.phase === 'failed' ? 'The last update didn’t finish' : 'Up to date'}</strong>
+          {#if checked}<span>{checked}</span>{/if}
+        </span>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <section class="settings">
   <header>
     <h1>Settings</h1>
@@ -84,6 +136,10 @@
       <p class="who"><Avatar profile={session.profile} size={44} /> {session.profile.name}</p>
     {/if}
   </header>
+
+  {#if updates.pending}
+    {@render updatesGroup()}
+  {/if}
 
   <div class="group">
     <h2>Colour</h2>
@@ -98,7 +154,7 @@
           {@attach focusable({
             onSelect: () => choose(a.color),
             onFocus: () => preview(a.color),
-            autofocus: a.color === saved,
+            autofocus: a.color === saved && !updates.pending,
           })}
         >
           {#if a.color === saved}
@@ -142,6 +198,10 @@
         </span>
       </button>
     </div>
+  {/if}
+
+  {#if u.supported && !updates.pending}
+    {@render updatesGroup()}
   {/if}
 </section>
 
@@ -243,6 +303,44 @@
     transform: scale(1.03);
     background: var(--surface-strong);
     box-shadow: 0 0 0 4px var(--text);
+  }
+  .toggle.update {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  }
+  .toggle.update:global([data-focused]) {
+    background: var(--accent);
+    color: var(--accent-text);
+    box-shadow: none;
+  }
+  .toggle.update:global([data-focused]) .label span {
+    color: inherit;
+    opacity: 0.8;
+  }
+  .arrow {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    fill: currentColor;
+    transition: translate 200ms var(--ease);
+  }
+  .toggle.update:global([data-focused]) .arrow {
+    translate: 8px 0;
+  }
+  .uptodate {
+    width: min(100%, 1000px);
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    padding: 28px 36px;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+  .uptodate svg {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    fill: var(--accent);
   }
   .toggle.danger strong {
     color: #ff6b6b;

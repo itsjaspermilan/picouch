@@ -20,6 +20,7 @@ import (
 	"github.com/itsjaspermilan/picouch/daemon/internal/loudness"
 	"github.com/itsjaspermilan/picouch/daemon/internal/player"
 	"github.com/itsjaspermilan/picouch/daemon/internal/server"
+	"github.com/itsjaspermilan/picouch/daemon/internal/system"
 	"github.com/itsjaspermilan/picouch/daemon/internal/web"
 	"github.com/itsjaspermilan/picouch/daemon/internal/youtube"
 )
@@ -100,6 +101,8 @@ func main() {
 		Log:   slog.Default(),
 	})
 	api.CEC = tv
+	updates := system.New(system.DefaultOptions(hub, slog.Default()))
+	api.Updates = updates
 	// If the daemon restarted while YouTube was up, its window is gone: bring the shell back.
 	_ = youtube.Sway{}.ShowWorkspace(youtube.ShellWorkspace)
 	srv := &http.Server{
@@ -123,6 +126,7 @@ func main() {
 	go meter.Run(ctx)
 	go api.WatchRequests(ctx, time.Minute)
 	go tv.Run(ctx)
+	go updates.Run(ctx)
 	go wakeTVOnPlay(ctx, hub, tv)
 	go func() {
 		<-ctx.Done()

@@ -14,9 +14,11 @@
   import { play, soundsWhen, warmUpSounds } from './lib/sound'
   import { showAccent } from './lib/theme'
   import { toast } from './lib/toast.svelte'
+  import { updates } from './lib/updates.svelte'
   import MiniPlayer from './components/MiniPlayer.svelte'
   import RemoteStatus from './components/RemoteStatus.svelte'
   import Toast from './components/Toast.svelte'
+  import UpdateOverlay from './components/UpdateOverlay.svelte'
   import Home from './screens/Home.svelte'
   import NowPlaying from './screens/NowPlaying.svelte'
   import Player from './screens/Player.svelte'
@@ -96,6 +98,7 @@
   onMount(() => {
     player.start()
     music.start()
+    updates.start()
     // The shell is hidden behind a video, so it stays quiet then.
     soundsWhen(() => player.state.state === 'idle')
     warmUpSounds()
@@ -156,6 +159,9 @@
 <Toast />
 <RemoteStatus />
 <MiniPlayer hidden={!session.profile || topScreen === NowPlaying || topScreen === Player} />
+{#if updates.running || updates.failed}
+  <UpdateOverlay />
+{/if}
 
 <style>
   .splash {

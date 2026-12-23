@@ -39,6 +39,24 @@ export interface YouTubeState {
   signedIn?: string[]
 }
 
+export interface UpdateProgress {
+  phase: 'checking' | 'downloading' | 'installing' | 'restarting' | 'failed'
+  percent: number
+  /** The package being installed, or why it failed. */
+  detail?: string
+}
+
+export interface Updates {
+  /** False when this PiCouch can't install updates itself (e.g. development). */
+  supported: boolean
+  count: number
+  security: number
+  /** Updates are installed but need a restart to take effect. */
+  restartNeeded: boolean
+  checkedAt?: string
+  progress?: UpdateProgress
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -170,6 +188,8 @@ export const api = {
   },
   signOut: (id: string) => request<void>('POST', `/api/profiles/${id}/signout`),
   settings: () => request<Settings>('GET', '/api/settings'),
+  updates: () => request<Updates>('GET', '/api/system/updates'),
+  installUpdates: () => request<Updates>('POST', '/api/system/updates'),
   setSettings: (changes: Partial<Settings>) => request<Settings>('PUT', '/api/settings', changes),
   /** Saves a profile's theme colour; '' goes back to the default. */
   setAccent: (id: string, accent: string) => request<void>('PUT', `/api/profiles/${id}/accent`, { accent }),
