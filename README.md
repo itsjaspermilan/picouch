@@ -29,6 +29,9 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
 - **Music too.** Browse your Jellyfin albums and artists, or shuffle everything. Music
   plays gaplessly in the background while you keep browsing, with the volume levelled
   between songs, and the TV remote's play/pause and skip keys control it.
+- **Live TV.** A guide of your Jellyfin Live TV channels with what's on now and next.
+  Flick through channels with ▲▼ (or Channel Up/Down) while you watch, keep favourites
+  handy, and find the channels you watch on Home under "On now".
 - **Profiles that follow you.** Picking a profile switches Jellyfin, Seerr and YouTube at once.
 - **Requests built in.** A Discover tab to browse what's trending, moods, genres, studios and decades — or roll the dice — and request anything missing via Seerr. Search covers your library and everything you could request.
 - **YouTube, signed in per person.** YouTube's TV app with each profile's own Google

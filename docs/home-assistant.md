@@ -32,7 +32,7 @@ changes later, discovery updates it automatically.
 
 | Entity | What it does |
 | --- | --- |
-| `media_player.<name>` | **State:** `off` (TV in standby), `idle` (home screen), `playing` / `paused` / `buffering`, or `on` (YouTube). Shows title, series, season, episode (or artist and album for music), position and artwork. Play, pause, stop, seek, next/previous while something plays. **Source:** PiCouch or YouTube. **Turn on/off** powers the TV via HDMI-CEC. **Volume** up/down and mute go to the soundbar (or the TV) over HDMI-CEC; the level shows when the soundbar reports it. The active profile is in the `profile` attribute. |
+| `media_player.<name>` | **State:** `off` (TV in standby), `idle` (home screen), `playing` / `paused` / `buffering`, or `on` (YouTube). Shows title, series, season, episode (or artist and album for music), position and artwork. Play, pause, stop, seek, next/previous while something plays (on Live TV they change channel). **Source:** PiCouch or YouTube. **Turn on/off** powers the TV via HDMI-CEC. **Volume** up/down and mute go to the soundbar (or the TV) over HDMI-CEC; the level shows when the soundbar reports it. The active profile is in the `profile` attribute. |
 | `remote.<name>` | `remote.send_command` with the keys below. Activities: PiCouch, YouTube. Turn on/off powers the TV. |
 
 Keys for `remote.send_command`: `up`, `down`, `left`, `right`, `select` (or `ok`),

@@ -153,6 +153,29 @@ on `localhost:8099`; the VM forwards that port.
 - **Night mode** (off by default) compresses above -26 dBFS at 3:1 and lifts everything 6 dB.
 - Music uses each song's Jellyfin `NormalizationGain` instead (see Music).
 
+## Live TV
+
+Live TV uses Jellyfin's Live TV (any tuner and guide Jellyfin supports, e.g. an M3U
+playlist with an XMLTV guide).
+
+- `GET /api/live?hours=N` (default 3, up to 12) lists the channels in number order
+  (5 < 5.1 < 12, unnumbered last) with each one's programmes from the current half
+  hour for N hours. `hours=0` gives just what's on now; Home's "On now" row uses it
+  for recently watched channels, then favourites.
+- The Live TV tab fetches 4 hours and shows 2. The grid is one focusable element that
+  moves its own selection, and only rows near it are drawn, so 300 channels stay
+  quick. Menu toggles a channel's favourite (Jellyfin's favourite flag).
+- Channels play their stream directly: PlaybackInfo without `AutoOpenLiveStream`
+  returns the channel's own URL as `MediaSources[0].Path`, which mpv opens with
+  `start=none` (the live edge). Opening the stream through Jellyfin takes ~6s and
+  transcodes; that's only the fallback when there is no `http(s)` path.
+- While watching, ▲▼, `next`/`previous` and the TV remote's Channel Up/Down change
+  channel (wrapping around). Up to 5 channels that fail to play are skipped in the
+  direction you were going. The bar shows the channel, programme, a progress bar
+  for it, LIVE with its times, and what's next; seeking is off.
+- The player keeps the channel line-up for 10 minutes and refreshes now/next as
+  programmes end.
+
 ## Seerr
 
 Seerr is optional. Connect it on the Discover tab (it is auto-detected on the
@@ -203,7 +226,7 @@ and is the adapter's only follower, so don't run `cec-client`/libCEC alongside i
 
 - TV remote buttons arrive as `<User Control Pressed>` and go through the same key
   router as every other remote. Held arrows repeat even on TVs that don't repeat presses.
-  Holding Back for 0.7s means Home. The remote's power button (if the TV forwards it)
+  Holding Back for 0.7s means Home. Channel Up/Down are `next`/`previous`. The remote's power button (if the TV forwards it)
   logs off to "Who's watching?".
 - Starting playback or opening YouTube sends `<Image View On>` and `<Active Source>`
   (One Touch Play), so playing from a phone or Home Assistant turns the TV on.

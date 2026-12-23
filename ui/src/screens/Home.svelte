@@ -9,6 +9,7 @@
   import DiscoverFeed from '../components/DiscoverFeed.svelte'
   import HomeFeed from '../components/HomeFeed.svelte'
   import LibraryGrid from '../components/LibraryGrid.svelte'
+  import LiveGuide from '../components/LiveGuide.svelte'
   import SearchPanel from '../components/SearchPanel.svelte'
   import TopBar, { type Tab } from '../components/TopBar.svelte'
   import YouTubePanel from '../components/YouTubePanel.svelte'
@@ -25,9 +26,6 @@
     { id: 'discover', label: 'Discover' },
     { id: 'search', label: 'Search' },
   ]
-  const comingSoon: Record<string, string> = {
-    live: 'Channels and the TV guide from Jellyfin Live TV.',
-  }
 
   let active = $state('home')
   /** Tabs stay alive once opened, so coming back is instant and keeps your place. */
@@ -101,13 +99,10 @@
             <DiscoverFeed />
           {:else if tab.id === 'search'}
             <SearchPanel />
+          {:else if tab.id === 'live'}
+            <LiveGuide />
           {:else if tab.id === 'youtube'}
             <YouTubePanel />
-          {:else}
-            <div class="soon">
-              <h1>{tab.label}</h1>
-              <p>{comingSoon[tab.id]} Coming soon.</p>
-            </div>
           {/if}
         </div>
       </section>
@@ -167,23 +162,5 @@
   .content {
     grid-row: 2;
     min-height: 0;
-  }
-  .soon {
-    height: 100%;
-    box-sizing: border-box;
-    padding: 0 var(--safe-x) var(--safe-y);
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    gap: 16px;
-  }
-  h1 {
-    font-size: 72px;
-    font-weight: 800;
-    letter-spacing: -1px;
-  }
-  p {
-    font-size: 28px;
-    color: var(--text-dim);
   }
 </style>

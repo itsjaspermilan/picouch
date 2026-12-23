@@ -54,3 +54,23 @@ export function cardSubtitle(it: Item): string {
   if (it.type === 'Season') return it.name
   return ''
 }
+
+/** "8:30 PM", in the TV's time zone. */
+export function timeOfDay(d: Date, ampm = true): string {
+  const h = d.getHours()
+  const t = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`
+  return ampm ? `${t} ${h < 12 ? 'AM' : 'PM'}` : t
+}
+
+/** "7:30 – 8:00 PM"; "11:30 AM – 12:30 PM" when it crosses noon or midnight. */
+export function timeRange(start: Date, end: Date): string {
+  const same = start.getHours() < 12 === end.getHours() < 12
+  return `${timeOfDay(start, !same)} – ${timeOfDay(end)}`
+}
+
+/** What's left of a programme: "23 min left", "1h 5m left", or "Starts 9:00 PM". */
+export function airing(start: Date, end: Date, now: Date): string {
+  if (start > now) return `Starts ${timeOfDay(start)}`
+  const m = Math.max(1, Math.round((end.getTime() - now.getTime()) / 60_000))
+  return m < 60 ? `${m} min left` : `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m ` : ''}left`
+}

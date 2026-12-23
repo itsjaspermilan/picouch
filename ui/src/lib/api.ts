@@ -220,6 +220,8 @@ export interface Item {
   albumId?: string
   track?: number
   disc?: number
+  /** Live TV: the channel and what's on it, for a programme shown like an item. */
+  live?: { channel: string; start: string; end: string }
   images: Images
 }
 
@@ -317,9 +319,52 @@ export interface PlayerState {
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
   itemId?: string
   title?: string
+  type?: string
+  /** Live TV: the channel's name; title is then what's on. */
+  channel?: string
   position: number
   duration: number
   error?: string
+}
+
+export interface LiveProgram {
+  id: string
+  title: string
+  episode?: string
+  overview?: string
+  /** RFC 3339 */
+  start: string
+  end: string
+  image?: string
+}
+
+export interface LiveChannel {
+  id: string
+  name: string
+  number?: string
+  logo?: string
+  favorite: boolean
+  lastPlayed?: string
+  programs: LiveProgram[]
+}
+
+export interface LiveGuide {
+  start: string
+  end: string
+  channels: LiveChannel[]
+}
+
+/** Hours of guide the Live TV tab shows. */
+export const guideHours = 4
+
+export const live = {
+  /** Channels in number order with `hours` of guide from the current half hour; 0 is just what's on now. */
+  guide: cached<[number], LiveGuide>((hours) => `/api/live?hours=${hours}`),
+}
+
+/** A channel as an item to play. */
+export function channelItem(ch: LiveChannel): Item {
+  return { id: ch.id, type: 'TvChannel', name: ch.name, played: false, favorite: ch.favorite, images: { logo: ch.logo } }
 }
 
 export const playback = {

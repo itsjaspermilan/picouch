@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { img, library, playback, type Item } from '../lib/api'
+  import { channelItem, guideHours, img, library, live, playback, type Item } from '../lib/api'
   import { episodeCode } from '../lib/format'
   import { onKey, type Key } from '../lib/input'
   import { nav } from '../lib/nav.svelte'
@@ -23,7 +23,14 @@
 
   const error = $derived(localError || (player.state.state === 'error' ? (player.state.error ?? 'Something went wrong') : ''))
   const title = $derived(current.type === 'Episode' ? (current.seriesName ?? current.name) : current.name)
-  const subtitle = $derived(current.type === 'Episode' ? `${episodeCode(current)} · ${current.name}` : '')
+  const isLive = $derived(current.type === 'TvChannel')
+  const subtitle = $derived(
+    current.type === 'Episode'
+      ? `${episodeCode(current)} · ${current.name}`
+      : isLive && player.state.itemId === current.id && player.state.title !== current.name
+        ? (player.state.title ?? '')
+        : '',
+  )
 
   onMount(() => {
     playback.play(item.id, fromStart).catch((e) => (localError = (e as Error).message))
@@ -44,8 +51,15 @@
       seen = false
       nav.back()
     }
+    // Changed channel: the guide already knows it.
+    if (st.itemId && st.itemId !== current.id && st.type === 'TvChannel') {
+      const ch = [live.guide.peek(guideHours), live.guide.peek(0)].flatMap((g) => g?.channels ?? []).find((c) => c.id === st.itemId)
+      current = ch
+        ? channelItem(ch)
+        : { id: st.itemId, type: 'TvChannel', name: st.channel ?? '', played: false, favorite: false, images: {} }
+    }
     // Autoplay moved on to the next episode: show its artwork.
-    if (st.itemId && st.itemId !== current.id && st.state === 'loading') {
+    else if (st.itemId && st.itemId !== current.id && st.state === 'loading') {
       library
         .item(st.itemId)
         .then((it) => (current = it))
@@ -67,7 +81,7 @@
       <p class="error">{error}</p>
       <p class="hint">Press Back to return</p>
     {:else}
-      <p class="status"><Spinner /> <span>Starting…</span></p>
+      <p class="status"><Spinner /> <span>{isLive ? 'Tuning in…' : 'Starting…'}</span></p>
     {/if}
   </div>
 </div>

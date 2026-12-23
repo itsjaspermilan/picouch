@@ -1,12 +1,17 @@
 <script lang="ts">
   import { img, type Item } from '../lib/api'
-  import { duration, episodeCode, remaining, years } from '../lib/format'
+  import { airing, duration, episodeCode, remaining, timeRange, years } from '../lib/format'
 
   /** Title, metadata and synopsis for the focused item, shown above the rows. */
   let { item }: { item: Item | null } = $props()
 
   const meta = $derived.by(() => {
     if (!item) return []
+    if (item.live) {
+      const start = new Date(item.live.start)
+      const end = new Date(item.live.end)
+      return [item.live.channel, timeRange(start, end), airing(start, end, new Date())]
+    }
     if (item.type === 'Episode') return [episodeCode(item), item.name, item.position ? remaining(item) : duration(item.runtime)]
     if (item.type === 'Season') return [item.name, years(item)]
     return [
