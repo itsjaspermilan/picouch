@@ -56,7 +56,7 @@ log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon \
+	sway greetd chromium mpv mesa-vulkan-drivers curl ca-certificates v4l-utils avahi-daemon unattended-upgrades \
 	pipewire pipewire-pulse wireplumber rtkit \
 	fonts-inter fonts-jetbrains-mono fonts-noto-core fonts-noto-color-emoji >/dev/null
 
@@ -173,6 +173,63 @@ cat >/etc/avahi/services/picouch.service <<'EOF'
 EOF
 systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
 systemctl reload avahi-daemon >/dev/null 2>&1 || true
+
+log "Turning on automatic updates"
+# Debian's security and point-release updates come from unattended-upgrades' defaults;
+# Raspberry Pi OS adds the kernel and firmware from its own archive.
+cat >/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+EOF
+cat >/etc/apt/apt.conf.d/52picouch-upgrades <<'EOF'
+Unattended-Upgrade::Origins-Pattern {
+	"origin=Raspberry Pi Foundation,codename=${distro_codename}";
+};
+// PiCouch reboots on its own schedule, never during playback (picouch-reboot.timer).
+Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+cat >/usr/local/sbin/picouch-reboot-if-needed <<'EOF'
+#!/bin/sh
+# Reboots after updates that need it: a new kernel, or a new Chromium, mpv or sway
+# replacing the one running. Skips the night if something is playing.
+need=""
+[ -e /run/reboot-required ] && need="reboot-required"
+boot=$(date -d "$(uptime -s)" +%s)
+for f in /usr/lib/chromium/chromium /usr/bin/mpv /usr/bin/sway; do
+	[ -e "$f" ] && [ "$(stat -c %Y "$f")" -gt "$boot" ] && need="$need ${f##*/}"
+done
+[ -n "$need" ] || exit 0
+player=$(curl -fsS --max-time 5 http://127.0.0.1:8099/api/player 2>/dev/null)
+if [ -n "$player" ] && ! echo "$player" | grep -q '"state":"\(idle\|error\)"'; then
+	echo "Reboot needed ($need), but something is playing; trying again tomorrow"
+	exit 0
+fi
+echo "Rebooting for updates ($need)"
+systemctl reboot
+EOF
+chmod 0755 /usr/local/sbin/picouch-reboot-if-needed
+cat >/etc/systemd/system/picouch-reboot.service <<'EOF'
+[Unit]
+Description=Reboot PiCouch after updates if nothing is playing
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/picouch-reboot-if-needed
+EOF
+cat >/etc/systemd/system/picouch-reboot.timer <<'EOF'
+[Unit]
+Description=Nightly check whether PiCouch needs a reboot for updates
+
+[Timer]
+OnCalendar=*-*-* 04:30
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now picouch-reboot.timer >/dev/null 2>&1
 
 log "Configuring auto-login (greetd)"
 SESSION_ENV=""

@@ -39,6 +39,13 @@ make deploy HOST=pi@192.168.1.50   # build for arm64 and install on a Pi
 
 `make deploy` runs `install/install.sh`, which is idempotent.
 
+The installer turns on `unattended-upgrades` for Debian security and stable updates
+and the Raspberry Pi archive (kernel, firmware). `picouch-reboot.timer` runs around
+04:30–05:00 and reboots only if an update needs it (`/run/reboot-required`, or a new
+Chromium, mpv or sway since boot) and nothing is playing; otherwise it tries the
+next night. Logs: `journalctl -u picouch-reboot` and
+`/var/log/unattended-upgrades/`.
+
 For quick UI work, run `npm run dev` in `ui/`. Vite proxies `/api` to a `picouchd`
 on `localhost:8099`; the VM forwards that port.
 
