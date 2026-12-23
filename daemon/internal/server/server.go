@@ -106,6 +106,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/discover/search", s.discoverSearch)
 	mux.HandleFunc("GET /api/discover/surprise", s.discoverSurprise)
 
+	mux.HandleFunc("GET /api/live", s.liveTV)
+
 	mux.HandleFunc("GET /api/player", s.playerState)
 	mux.HandleFunc("POST /api/player/play", s.playerPlay)
 	mux.HandleFunc("POST /api/player/stop", s.playerStop)

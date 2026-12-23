@@ -56,7 +56,13 @@ type Item struct {
 	MediaSources            []MediaSource                       `json:"MediaSources"`
 	Trickplay               map[string]map[string]TrickplayInfo `json:"Trickplay"`
 	ProviderIDs             map[string]string                   `json:"ProviderIds"`
-	RemoteTrailers          []struct {
+	// Live TV: a channel's number and what's on now; a programme's channel and times.
+	ChannelNumber  string `json:"ChannelNumber"`
+	ChannelID      string `json:"ChannelId"`
+	StartDate      string `json:"StartDate"`
+	EpisodeTitle   string `json:"EpisodeTitle"`
+	CurrentProgram *Item  `json:"CurrentProgram"`
+	RemoteTrailers []struct {
 		URL string `json:"Url"`
 	} `json:"RemoteTrailers"`
 }

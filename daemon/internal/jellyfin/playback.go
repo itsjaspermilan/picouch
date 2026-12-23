@@ -116,9 +116,12 @@ type PlaybackInfo struct {
 }
 
 type MediaSource struct {
-	ID                         string        `json:"Id"`
-	Container                  string        `json:"Container"`
-	ETag                       string        `json:"ETag"`
+	ID        string `json:"Id"`
+	Container string `json:"Container"`
+	ETag      string `json:"ETag"`
+	// Path is where the media lives; for a Live TV channel, its stream's own URL.
+	Path                       string        `json:"Path"`
+	Protocol                   string        `json:"Protocol"`
 	RunTimeTicks               int64         `json:"RunTimeTicks"`
 	SupportsDirectPlay         bool          `json:"SupportsDirectPlay"`
 	SupportsDirectStream       bool          `json:"SupportsDirectStream"`

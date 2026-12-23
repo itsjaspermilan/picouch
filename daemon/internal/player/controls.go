@@ -36,6 +36,14 @@ const rowTimeout = 8 * time.Second
 type control struct{ id, label string }
 
 func (s *session) controls() []control {
+	if s.live {
+		// Live streams can't change speed, and their tracks aren't known up front.
+		cs := []control{{"audio", "Audio"}, {"info", "Info"}}
+		if len(tracksOf(s.src, "Subtitle")) > 0 {
+			cs = append([]control{{"subtitles", "Subtitles"}}, cs...)
+		}
+		return cs
+	}
 	cs := []control{{"subtitles", "Subtitles"}}
 	if len(tracksOf(s.src, "Audio")) > 0 {
 		cs = append(cs, control{"audio", "Audio"})
@@ -55,6 +63,9 @@ func (s *session) controls() []control {
 
 func (p *Player) key(k string) {
 	s := p.s
+	if (s == nil || !s.loaded) && p.liveKey(k) {
+		return
+	}
 	if s == nil || !s.loaded {
 		switch k {
 		case "back", "stop":
@@ -77,13 +88,19 @@ func (p *Player) key(k string) {
 		return
 	case "playpause":
 		p.togglePause()
-	case "next":
+	case "next", "previous":
+		if s.live {
+			p.zap(zapKeys[k])
+			return
+		}
+		if k == "previous" {
+			p.seek(0)
+			break
+		}
 		if s.next != nil {
 			p.playNext(false)
 			return
 		}
-	case "previous":
-		p.seek(0)
 	case "menu":
 		switch {
 		case len(s.panels) > 0:
@@ -151,6 +168,9 @@ func (p *Player) navKey(s *session, k string, now time.Time) bool {
 	if shown && s.focus == focusRow {
 		return p.rowKey(s, k, now)
 	}
+	if s.live {
+		return p.liveNavKey(s, k, now, shown)
+	}
 	skip, _ := s.skipSegment()
 	card := s.upNextFocused(now)
 	switch k {
@@ -197,6 +217,34 @@ func (p *Player) navKey(s *session, k string, now time.Time) bool {
 			p.stop()
 			return true
 		}
+	}
+	return false
+}
+
+// liveNavKey: ▲▼ change channel, OK shows what's on (and then the control
+// row), and ◀▶ just show what's on, as a live channel can't be scrubbed.
+func (p *Player) liveNavKey(s *session, k string, now time.Time, shown bool) bool {
+	switch k {
+	case "up", "down":
+		p.zap(zapKeys[k])
+		return true
+	case "select":
+		if shown {
+			p.showRow()
+		} else {
+			s.focus = focusBar
+			s.osdUntil = now.Add(osdTimeout)
+		}
+	case "left", "right":
+		s.focus = focusBar
+		s.osdUntil = now.Add(osdTimeout)
+	case "back":
+		if shown && !s.paused {
+			p.hideControls()
+			return false
+		}
+		p.stop()
+		return true
 	}
 	return false
 }

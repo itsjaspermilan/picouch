@@ -107,6 +107,14 @@ func libraryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /UserItems/Resume", write(`{"Items":[{"Id":"`+episodeID+`","Name":"Pilot","Type":"Episode"}]}`))
 	mux.HandleFunc("GET /Shows/NextUp", write(`{"Items":[]}`))
 	mux.HandleFunc("GET /Items/Latest", write(`[{"Id":"c1","Name":"Clayface","Type":"Movie"}]`))
+	mux.HandleFunc("GET /LiveTv/Channels", write(`{"Items":[
+		{"Id":"ch2","Name":"CBC News","ChannelNumber":"2","ImageTags":{"Primary":"t2"},"UserData":{"IsFavorite":true},
+		 "CurrentProgram":{"Id":"p0","Name":"The National","StartDate":"2026-12-22T23:00:00Z","EndDate":"2026-12-23T00:00:00Z"}},
+		{"Id":"ch5","Name":"Pluto Comedy","ChannelNumber":"5"}]}`))
+	mux.HandleFunc("GET /LiveTv/Programs", write(`{"Items":[
+		{"Id":"p1","Name":"The National","ChannelId":"ch2","StartDate":"2026-12-22T23:00:00.0000000Z","EndDate":"2026-12-23T00:00:00.0000000Z"},
+		{"Id":"p2","Name":"Standup","EpisodeTitle":"Standup","ChannelId":"ch5","StartDate":"2026-12-22T23:30:00Z","EndDate":"2026-12-23T00:30:00Z"},
+		{"Id":"p3","Name":"Broken","ChannelId":"ch5","StartDate":"2026-12-23T01:00:00Z","EndDate":"2026-12-23T01:00:00Z"}]}`))
 	mux.HandleFunc("GET /Items/{id}/Images/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		w.Header().Set("Content-Type", "image/webp")

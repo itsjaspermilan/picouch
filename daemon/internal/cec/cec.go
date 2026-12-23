@@ -74,6 +74,8 @@ var uiCommands = map[byte]string{
 	0x49: "right",     // Fast Forward
 	0x4b: "next",      // Forward
 	0x4c: "previous",  // Backward
+	0x30: "next",      // Channel Up
+	0x31: "previous",  // Channel Down
 	0x61: "playpause", // Pause-Play Function
 	0x6b: "power",     // Power Toggle Function
 	0x6c: "power",     // Power Off Function

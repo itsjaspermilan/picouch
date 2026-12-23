@@ -20,6 +20,7 @@ const (
 	colorAccent = "#f5a524"
 	colorInk    = "#11141a"
 	colorGlass  = "#161a22"
+	colorLive   = "#e5484d"
 	fontUI      = "Inter"
 	fontMono    = "JetBrains Mono"
 )
@@ -46,7 +47,13 @@ type view struct {
 	Message      string
 	MessageAlpha float64
 	Pulse        *pulseView
-	animating    bool // another frame is due
+	Live         *liveView // a Live TV channel: the bar shows the programme instead
+	animating    bool      // another frame is due
+}
+
+type liveView struct {
+	Start, End time.Time // the programme on now; zero when the guide doesn't know
+	Next       string    // what's on after it, e.g. "8:00 PM  The National"
 }
 
 type upNextView struct {
@@ -183,6 +190,10 @@ func drawPulse(b *assBuilder, p *pulseView) {
 
 func drawBar(b *assBuilder, v view, lay *layout) {
 	const x0, x1 = float64(safeX), float64(canvasW - safeX)
+	if v.Live != nil {
+		drawLiveBar(b, v)
+		return
+	}
 	frac := func(t float64) float64 {
 		if v.Dur <= 0 {
 			return 0
@@ -226,6 +237,30 @@ func drawBar(b *assBuilder, v view, lay *layout) {
 		b.text(tx+thumbW/2, ty-14, 2, 34, colorText, 1, fontMono, 700, label)
 	} else {
 		b.pill(math.Max(x0+70, math.Min(x1-70, sx)), barY-22, 2, 30, label, false)
+	}
+}
+
+// drawLiveBar shows the channel, what's on, how far into it we are and what's next.
+func drawLiveBar(b *assBuilder, v view) {
+	const x0, x1 = float64(safeX), float64(canvasW - safeX)
+	lv := v.Live
+	if v.Context != "" {
+		b.text(x0, barY-74, 1, 28, colorDim, 1, fontUI, 500, v.Context)
+	}
+	b.text(x0, barY-26, 1, 48, colorText, 1, fontUI, 700, truncate(v.Title, 60))
+
+	b.roundRect(x0, barY, x1-x0, 6, 3, colorText, 0.3)
+	b.roundRect(x0, barY+28, 76, 34, 8, colorLive, 1)
+	b.text(x0+38, barY+45, 5, 22, colorText, 1, fontUI, 800, "LIVE")
+	if !lv.Start.IsZero() {
+		span := lv.End.Sub(lv.Start).Seconds()
+		frac := math.Max(0, math.Min(1, v.Now.Sub(lv.Start).Seconds()/span))
+		b.roundRect(x0, barY, (x1-x0)*frac, 6, 3, b.accent, 1)
+		b.text(x0+96, barY+28, 7, 28, colorText, 1, fontMono, 0,
+			lv.Start.Local().Format("3:04")+" – "+lv.End.Local().Format("3:04 PM"))
+	}
+	if lv.Next != "" {
+		b.text(x1, barY+28, 9, 28, colorDim, 1, fontUI, 500, truncate("Next  "+lv.Next, 70))
 	}
 }
 

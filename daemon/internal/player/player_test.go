@@ -207,6 +207,10 @@ func newFakeServer(t *testing.T) *fakeServer {
 	fs := &fakeServer{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /Items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if ch, ok := liveChannels[r.PathValue("id")]; ok {
+			fmt.Fprintf(w, `{"Id":%q,"Name":%q,"Type":"TvChannel","ChannelNumber":%q}`, r.PathValue("id"), ch.name, ch.number)
+			return
+		}
 		fs.mu.Lock()
 		fs.itemFetches = append(fs.itemFetches, append([]string(nil), fs.reports...))
 		fs.mu.Unlock()
@@ -215,6 +219,11 @@ func newFakeServer(t *testing.T) *fakeServer {
 			"UserData":{"PlaybackPositionTicks":4510000000}}`, r.PathValue("id"), seriesID)
 	})
 	mux.HandleFunc("POST /Items/{id}/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := liveChannels[r.PathValue("id")]; ok {
+			fmt.Fprintf(w, `{"PlaySessionId":"ps-live","MediaSources":[{"Id":"src-live","Protocol":"Http",
+				"Path":"https://tv.example/%s.m3u8","MediaStreams":[]}]}`, r.PathValue("id"))
+			return
+		}
 		io.WriteString(w, `{"PlaySessionId":"ps1","MediaSources":[{"Id":"src1","SupportsDirectPlay":true,
 			"DefaultAudioStreamIndex":2,"DefaultSubtitleStreamIndex":-1,"MediaStreams":[
 			{"Index":0,"Type":"Video"},{"Index":1,"Type":"Audio","Language":"eng"},{"Index":2,"Type":"Audio","Language":"jpn","Channels":6},
@@ -228,6 +237,17 @@ func newFakeServer(t *testing.T) *fakeServer {
 			r.URL.Query().Get("startItemId"), nextID)
 	})
 	mux.HandleFunc("GET /Items/{id}/Images/{kind}", http.NotFound)
+	mux.HandleFunc("GET /LiveTv/Channels", func(w http.ResponseWriter, r *http.Request) {
+		// Out of order on purpose: the player goes by channel number.
+		fmt.Fprintf(w, `{"Items":[{"Id":%q,"ChannelNumber":"12"},{"Id":%q,"ChannelNumber":"2"},{"Id":%q,"ChannelNumber":"5"}]}`,
+			chanC, chanA, chanB)
+	})
+	mux.HandleFunc("GET /LiveTv/Programs", func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now().UTC()
+		fmt.Fprintf(w, `{"Items":[{"Name":"The National","StartDate":%q,"EndDate":%q},{"Name":"Late Show","StartDate":%q,"EndDate":%q}]}`,
+			now.Add(-10*time.Minute).Format(time.RFC3339), now.Add(20*time.Minute).Format(time.RFC3339),
+			now.Add(20*time.Minute).Format(time.RFC3339), now.Add(80*time.Minute).Format(time.RFC3339))
+	})
 	record := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var body map[string]any
@@ -251,6 +271,16 @@ func newFakeServer(t *testing.T) *fakeServer {
 	fs.Server = httptest.NewServer(mux)
 	t.Cleanup(fs.Close)
 	return fs
+}
+
+const (
+	chanA = "c0a0000000000000000000000000000a"
+	chanB = "c0b0000000000000000000000000000b"
+	chanC = "c0c0000000000000000000000000000c"
+)
+
+var liveChannels = map[string]struct{ name, number string }{
+	chanA: {"CBC News", "2"}, chanB: {"Pluto Comedy", "5"}, chanC: {"Stingray Jazz", "12"},
 }
 
 func (fs *fakeServer) last() (string, map[string]any) {
@@ -895,5 +925,76 @@ func TestUpNextButtons(t *testing.T) {
 	h.keys("back", "right", "select")
 	if st := h.waitState("loading"); st.ItemID != nextID {
 		t.Errorf("Play now loaded %q", st.ItemID)
+	}
+}
+
+// loadedURLs lists the URLs given to loadfile, in order.
+func (f *fakeMPV) loadedURLs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.cmds {
+		if c[0] == "loadfile" {
+			out = append(out, c[1].(string))
+		}
+	}
+	return out
+}
+
+func (h *harness) tuneIn(channel string) {
+	h.t.Helper()
+	if err := h.p.Play(channel, false); err != nil {
+		h.t.Fatal(err)
+	}
+	h.eventually("loadfile", func() bool { return h.mpv.find("loadfile") != nil })
+	h.mpv.events <- mpv.Event{Event: "start-file", EntryID: 7}
+	h.mpv.events <- mpv.Event{Event: "file-loaded"}
+	h.waitState("playing")
+}
+
+func TestLiveChannelPlaysItsOwnStreamAndChangesChannel(t *testing.T) {
+	h := newHarness(t)
+	h.tuneIn(chanA)
+
+	load := h.mpv.find("loadfile")
+	if load[1] != "https://tv.example/"+chanA+".m3u8" || !strings.Contains(load[4].(string), "start=none") {
+		t.Fatalf("loadfile = %v", load)
+	}
+	st := h.p.State()
+	if st.Channel != "CBC News" || st.Title != "The National" || st.Type != "TvChannel" {
+		t.Fatalf("state = %+v", st)
+	}
+	h.eventually("start report", func() bool { r, _ := h.jf.last(); return r == "start" })
+	if _, body := h.jf.last(); body["CanSeek"] != false {
+		t.Fatalf("a live channel reported CanSeek: %v", body)
+	}
+
+	// Up is the next channel by number (2 → 5), Down wraps around (2 → 12).
+	h.p.Key("up")
+	h.eventually("channel up", func() bool { return len(h.mpv.loadedURLs()) == 2 })
+	h.p.Key("down")
+	h.eventually("channel down", func() bool { return len(h.mpv.loadedURLs()) == 3 })
+	h.p.Key("down")
+	h.eventually("channel down again", func() bool { return len(h.mpv.loadedURLs()) == 4 })
+	urls := h.mpv.loadedURLs()
+	want := []string{chanA, chanB, chanA, chanC}
+	for i, id := range want {
+		if !strings.Contains(urls[i], id) {
+			t.Fatalf("channels tuned = %v, want %v", urls, want)
+		}
+	}
+}
+
+func TestChannelThatWontPlayIsSkippedWhileChangingChannel(t *testing.T) {
+	h := newHarness(t)
+	h.mpv.nextEntry = 7
+	h.tuneIn(chanA)
+	h.p.Key("up")
+	h.eventually("channel up", func() bool { return len(h.mpv.loadedURLs()) == 2 })
+	h.sync()
+	h.mpv.events <- mpv.Event{Event: "end-file", EntryID: 8, Reason: "error"}
+	h.eventually("skipped to the next channel", func() bool { return len(h.mpv.loadedURLs()) == 3 })
+	if u := h.mpv.loadedURLs()[2]; !strings.Contains(u, chanC) {
+		t.Fatalf("after %s failed, tuned %s", chanB, u)
 	}
 }

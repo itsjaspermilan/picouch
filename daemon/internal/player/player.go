@@ -85,10 +85,12 @@ type State struct {
 	ItemID string `json:"itemId,omitempty"`
 	Title  string `json:"title,omitempty"`
 	// Type is the Jellyfin item type (Movie, Episode, …); Series, Season and Episode describe episodes.
-	Type     string  `json:"type,omitempty"`
-	Series   string  `json:"series,omitempty"`
-	Season   int     `json:"season,omitempty"`
-	Episode  int     `json:"episode,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Series  string `json:"series,omitempty"`
+	Season  int    `json:"season,omitempty"`
+	Episode int    `json:"episode,omitempty"`
+	// Channel is the Live TV channel's name; Title is then what's on.
+	Channel  string  `json:"channel,omitempty"`
 	Position float64 `json:"position"`
 	Duration float64 `json:"duration"`
 	Error    string  `json:"error,omitempty"`
@@ -116,6 +118,15 @@ type Player struct {
 	lastASS   string
 	frame     <-chan time.Time // the next animation frame, if one is due
 	overlays  map[int]string   // overlay id → content key
+
+	// Live TV channel changes. zapDir is the direction of the last change (0
+	// when the channel was picked), so a channel that won't play is skipped.
+	tuning   string // the channel being tuned or watched
+	zapDir   int
+	zapTries int
+
+	lmu    sync.Mutex
+	lineup lineup // Live TV channels in number order, for changing channel
 }
 
 type session struct {
@@ -134,6 +145,12 @@ type session struct {
 	downmix     bool    // mix a surround track to stereo in our filters, before the limiter
 	stereoOut   bool    // the sound output is stereo
 	title, ctx  string
+
+	// Live TV: the channel's guide (what's on now and next) and when it was fetched.
+	live             bool
+	programs         []jellyfin.Item
+	programsAt       time.Time
+	fetchingPrograms bool
 
 	segments  []jellyfin.Segment
 	next      *jellyfin.Item
@@ -273,7 +290,10 @@ func (p *Player) Play(id string, fromStart bool) error {
 	if err != nil {
 		return err
 	}
-	p.post(func() { p.begin(jf, userID, id, fromStart, nil) })
+	p.post(func() {
+		p.zapDir, p.zapTries = 0, 0
+		p.begin(jf, userID, id, fromStart, nil)
+	})
 	return nil
 }
 
@@ -438,6 +458,7 @@ func (p *Player) begin(jf *jellyfin.Client, userID, id string, fromStart bool, r
 	p.gen++
 	gen := p.gen
 	p.setState(State{State: "loading", ItemID: id})
+	p.tuning = ""
 	flushed := p.flushReports()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -458,6 +479,9 @@ func (p *Player) begin(jf *jellyfin.Client, userID, id string, fromStart bool, r
 			}
 			if err != nil {
 				p.opts.Log.Warn("cannot play", "item", id, "err", err)
+				if p.skipChannel(jf, userID, id) {
+					return
+				}
 				p.fail(friendlyError(err))
 				return
 			}
@@ -472,6 +496,9 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 	item, err := jf.ItemWithFields(ctx, userID, id, jellyfin.PlayFields)
 	if err != nil {
 		return nil, err
+	}
+	if item.Type == "TvChannel" {
+		return p.prepareLive(ctx, jf, userID, item)
 	}
 	start := 0.0
 	switch {
@@ -587,6 +614,11 @@ func (p *Player) load() {
 	s := p.s
 	// mpv keeps pause across files: a video paused before Back would start the next one paused.
 	opts := []string{"start=" + strconv.FormatFloat(s.start, 'f', 3, 64), "pause=no"}
+	if s.live {
+		// A live stream starts where the broadcast is, not at its oldest segment.
+		opts[0] = "start=none"
+		s.osdUntil = p.opts.now().Add(osdTimeout)
+	}
 	if s.method == "DirectPlay" {
 		if id := mpvTrackID(s.src, s.audio); id > 0 {
 			opts = append(opts, "aid="+strconv.Itoa(id))
@@ -616,6 +648,11 @@ func (p *Player) load() {
 	}
 	_ = json.Unmarshal(res, &r)
 	s.entryID = r.EntryID
+	if s.live {
+		p.tuning = s.item.ID
+		p.redraw()
+		return
+	}
 	go p.fetchExtras(s)
 }
 
@@ -817,6 +854,7 @@ func (p *Player) endSession(s *session, failed bool) {
 
 func (p *Player) stop() {
 	p.gen++
+	p.tuning = ""
 	last := p.State().ItemID
 	if s := p.s; s != nil {
 		p.endSession(s, false)
@@ -886,6 +924,7 @@ func (p *Player) onEvent(ev mpv.Event) {
 		s.loadedAt = p.opts.now()
 		s.pos = s.start
 		s.osdUntil = p.opts.now().Add(osdTimeout)
+		p.zapTries = 0
 		p.publishPlaying()
 		r := p.reportBody(s)
 		p.report(func(ctx context.Context) error { return s.jf.ReportStart(ctx, r) })
@@ -903,6 +942,15 @@ func (p *Player) onEvent(ev mpv.Event) {
 			p.onEOF()
 		case "error":
 			p.opts.Log.Warn("playback failed", "item", s.item.ID, "err", ev.FileError)
+			if s.live {
+				p.endSession(s, true)
+				p.s = nil
+				if p.skipChannel(s.jf, s.userID, s.item.ID) {
+					return
+				}
+				p.fail(s.item.Name + " isn't available right now")
+				return
+			}
 			p.fail("This video couldn't be played")
 		}
 	}
@@ -944,7 +992,7 @@ func (p *Player) onProperty(ev mpv.Event) {
 			return
 		}
 		var v float64
-		if json.Unmarshal(ev.Data, &v) == nil && v > 0 {
+		if json.Unmarshal(ev.Data, &v) == nil && v > 0 && !s.live {
 			s.dur = v
 		}
 	case "paused-for-cache":
@@ -966,6 +1014,9 @@ func (p *Player) publishPlaying() {
 	}
 	it := s.item
 	ps := State{State: st, ItemID: it.ID, Title: s.title, Type: it.Type, Position: s.pos, Duration: s.dur}
+	if s.live {
+		ps.Channel, ps.Position = it.Name, 0
+	}
 	if it.Type == "Episode" {
 		ps.Series = it.SeriesName
 		if it.ParentIndexNumber != nil {
@@ -1081,15 +1132,20 @@ func (p *Player) tick() {
 		cancel()
 	}
 	p.checkVideoShown(s, now)
-	if jumped {
+	if jumped && !s.live {
 		// Seeks (from the remote, scrubbing or Home Assistant) are news to anyone following along.
 		p.publishPlaying()
 	} else {
 		p.smu.Lock()
-		p.state.Position, p.state.Duration = s.pos, s.dur
+		if !s.live { // a live stream's clock means nothing to anyone watching
+			p.state.Position, p.state.Duration = s.pos, s.dur
+		}
 		p.smu.Unlock()
 	}
 
+	if s.live {
+		p.updateProgramme(s, now)
+	}
 	if s.scrub != nil && now.Sub(s.lastScrubKey) >= scrubCommit {
 		p.commitScrub()
 	}
@@ -1183,8 +1239,11 @@ func (p *Player) reportBody(s *session) jellyfin.PlaybackReport {
 		LiveStreamID:  s.src.LiveStreamID,
 		PositionTicks: int64(s.pos * 1e7),
 		IsPaused:      s.paused,
-		CanSeek:       true,
+		CanSeek:       !s.live,
 		PlayMethod:    s.method,
+	}
+	if s.live {
+		r.PositionTicks = 0
 	}
 	sub := s.sub
 	r.SubtitleStreamIndex = &sub
@@ -1246,6 +1305,9 @@ func (p *Player) togglePause() {
 
 func (p *Player) seek(to float64) {
 	s := p.s
+	if s.live {
+		return
+	}
 	to = math.Max(0, to)
 	if s.dur > 0 {
 		to = math.Min(to, s.dur)
@@ -1406,6 +1468,10 @@ func (p *Player) view() view {
 	if p.opts.Accent != nil {
 		v.Accent = p.opts.Accent()
 	}
+	if s.live {
+		v.Live = liveBanner(s.programs, now)
+		v.Loading = s.buffering || !s.loaded
+	}
 	if _, label := s.skipSegment(); label != "" {
 		v.Skip = label
 		v.SkipFocused = !(shown && s.focus == focusRow)
@@ -1460,7 +1526,7 @@ func (p *Player) view() view {
 
 func (p *Player) redraw() {
 	s := p.s
-	if s == nil || !s.loaded || p.conn() == nil {
+	if s == nil || (!s.loaded && !s.live) || p.conn() == nil {
 		return
 	}
 	v := p.view()

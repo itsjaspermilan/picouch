@@ -122,3 +122,19 @@ func TestSubnetHostsStaysWithinA24(t *testing.T) {
 		t.Error("scanned a public network")
 	}
 }
+
+func TestSortChannelsByNumberThenName(t *testing.T) {
+	chs := []Item{
+		{Name: "No number"}, {Name: "Twelve", ChannelNumber: "12"}, {Name: "Five.1", ChannelNumber: "5.1"},
+		{Name: "B five", ChannelNumber: "5"}, {Name: "A five", ChannelNumber: "5"}, {Name: "Two", ChannelNumber: "2"},
+	}
+	SortChannels(chs)
+	var got []string
+	for _, c := range chs {
+		got = append(got, c.Name)
+	}
+	want := "Two,A five,B five,Five.1,Twelve,No number"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("order = %v, want %s", got, want)
+	}
+}
