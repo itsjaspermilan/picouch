@@ -76,7 +76,6 @@ func (p *Player) key(k string) {
 		}
 		return
 	}
-	p.autoplays = 0
 	now := p.opts.now()
 	switch k {
 	case "home":
@@ -98,7 +97,7 @@ func (p *Player) key(k string) {
 			break
 		}
 		if s.next != nil {
-			p.playNext(false)
+			p.playNext()
 			return
 		}
 	case "menu":
@@ -182,7 +181,7 @@ func (p *Player) navKey(s *session, k string, now time.Time) bool {
 		case card && s.upNextFocus == upNextCredits:
 			p.dismissUpNext()
 		case card:
-			p.playNext(false)
+			p.playNext()
 			return true
 		default:
 			p.togglePause()
@@ -281,7 +280,7 @@ func (p *Player) rowKey(s *session, k string, now time.Time) bool {
 			p.refreshInfo()
 			p.openPanel(p.infoPanel())
 		case "next":
-			p.playNext(false)
+			p.playNext()
 			return true
 		}
 	}

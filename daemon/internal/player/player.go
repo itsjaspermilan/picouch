@@ -31,7 +31,6 @@ const (
 	scrubCommit     = 1200 * time.Millisecond
 	reportInterval  = 10 * time.Second
 	upNextCountdown = 15.0 // seconds of media time
-	maxAutoplays    = 3    // episodes in a row without a key press
 	commandTimeout  = 5 * time.Second
 )
 
@@ -110,14 +109,13 @@ type Player struct {
 	live conn
 
 	// Everything below is owned by the Run goroutine.
-	gen       int
-	s         *session
-	autoplays int
-	osdW      float64
-	osdH      float64
-	lastASS   string
-	frame     <-chan time.Time // the next animation frame, if one is due
-	overlays  map[int]string   // overlay id → content key
+	gen      int
+	s        *session
+	osdW     float64
+	osdH     float64
+	lastASS  string
+	frame    <-chan time.Time // the next animation frame, if one is due
+	overlays map[int]string   // overlay id → content key
 
 	// Live TV channel changes. zapDir is the direction of the last change (0
 	// when the channel was picked), so a channel that won't play is skipped.
@@ -1031,20 +1029,15 @@ func (p *Player) publishPlaying() {
 
 func (p *Player) onEOF() {
 	s := p.s
-	if s.next != nil && !s.upNextClosed && p.autoplays < maxAutoplays {
-		p.playNext(true)
+	if s.next != nil && !s.upNextClosed {
+		p.playNext()
 		return
 	}
 	p.stop()
 }
 
-func (p *Player) playNext(auto bool) {
+func (p *Player) playNext() {
 	s := p.s
-	if auto {
-		p.autoplays++
-	} else {
-		p.autoplays = 0
-	}
 	p.begin(s.jf, s.userID, s.next.ID, false, nil)
 }
 
@@ -1180,7 +1173,7 @@ func (s *session) upNextAt() float64 {
 // whether the next episode was started.
 func (p *Player) updateUpNext() bool {
 	s := p.s
-	if s.next == nil || s.upNextClosed || p.autoplays >= maxAutoplays || s.dur <= 0 {
+	if s.next == nil || s.upNextClosed || s.dur <= 0 {
 		s.upNextFrom = 0
 		return false
 	}
@@ -1193,7 +1186,7 @@ func (p *Player) updateUpNext() bool {
 		s.upNextFocus = upNextPlay
 	}
 	if s.upNextFrom > 0 && s.scrub == nil && len(s.panels) == 0 && s.pos >= s.upNextDeadline()-0.25 && s.upNextDeadline() < s.dur-0.5 {
-		p.playNext(true)
+		p.playNext()
 		return true
 	}
 	return false

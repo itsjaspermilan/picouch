@@ -548,6 +548,37 @@ func TestEndOfEpisodePlaysNextUnlessDismissed(t *testing.T) {
 	h2.waitState("idle")
 }
 
+func TestAutoplayKeepsGoingWithoutKeyPresses(t *testing.T) {
+	h := newHarness(t)
+	h.startPlaying()
+	h.mpv.mu.Lock()
+	h.mpv.nextEntry = 8
+	h.mpv.mu.Unlock()
+	entry := int64(7)
+	for i := 0; i < 5; i++ {
+		h.eventually("next episode", func() bool {
+			var ok bool
+			done := make(chan struct{})
+			h.p.post(func() { ok = h.p.s.next != nil && h.p.s.loaded; close(done) })
+			<-done
+			return ok
+		})
+		h.mpv.events <- mpv.Event{Event: "end-file", EntryID: entry, Reason: "eof"}
+		h.waitState("loading")
+		entry++
+		h.eventually("loadfile", func() bool {
+			h.mpv.mu.Lock()
+			defer h.mpv.mu.Unlock()
+			return h.mpv.nextEntry > entry
+		})
+		h.mpv.events <- mpv.Event{Event: "start-file", EntryID: entry}
+		h.mpv.events <- mpv.Event{Event: "file-loaded"}
+		if st := h.waitState("playing"); st.ItemID != nextID {
+			t.Fatalf("autoplay %d is %q", i+1, st.ItemID)
+		}
+	}
+}
+
 func TestIgnoresEndOfOtherFiles(t *testing.T) {
 	h := newHarness(t)
 	h.startPlaying()
