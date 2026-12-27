@@ -73,7 +73,39 @@
     }
   }
 
-  async function toggle(key: 'levelVolume' | 'nightMode') {
+  const LANGUAGES: [code: string, name: string][] = [
+    ['eng', 'English'],
+    ['tam', 'Tamil'],
+    ['hin', 'Hindi'],
+    ['tel', 'Telugu'],
+    ['mal', 'Malayalam'],
+    ['kan', 'Kannada'],
+    ['spa', 'Spanish'],
+    ['fre', 'French'],
+    ['ger', 'German'],
+    ['ita', 'Italian'],
+    ['por', 'Portuguese'],
+    ['jpn', 'Japanese'],
+    ['kor', 'Korean'],
+    ['chi', 'Chinese'],
+  ]
+  const AUDIO_LANGUAGES: [string, string][] = [['', 'Original'], ...LANGUAGES]
+  const languageName = (list: [string, string][], code: string) =>
+    list.find(([c]) => c === code)?.[1] ?? code.toUpperCase()
+
+  // OK steps through the languages; the list is short enough for a TV remote.
+  async function nextLanguage(key: 'audioLanguage' | 'subtitleLanguage') {
+    if (!device) return
+    const list = key === 'audioLanguage' ? AUDIO_LANGUAGES : LANGUAGES
+    const i = list.findIndex(([c]) => c === device![key])
+    try {
+      device = await api.setSettings({ [key]: list[(i + 1) % list.length][0] })
+    } catch (e) {
+      toast.show((e as Error).message)
+    }
+  }
+
+  async function toggle(key: 'levelVolume' | 'nightMode' | 'subtitles') {
     if (!device) return
     try {
       device = await api.setSettings({ [key]: !device[key] })
@@ -166,6 +198,38 @@
     </div>
     <p class="name">{focusedName}</p>
   </div>
+
+  {#if device && session.profile}
+    <div class="group">
+      <h2>Audio and subtitles</h2>
+      <p class="hint">Just for {session.profile.name}. Changes made while watching carry on to the next episodes.</p>
+      <button class="toggle" {@attach focusable({ onSelect: () => nextLanguage('audioLanguage') })}>
+        <span class="label">
+          <strong>Audio language</strong>
+          <span>
+            {device.audioLanguage
+              ? 'Used when a video has it, otherwise the original language.'
+              : 'Each video plays in the language it was made in.'}
+          </span>
+        </span>
+        <span class="value">{languageName(AUDIO_LANGUAGES, device.audioLanguage)}</span>
+      </button>
+      <button class="toggle" role="switch" aria-checked={device.subtitles} {@attach focusable({ onSelect: () => toggle('subtitles') })}>
+        <span class="label">
+          <strong>Show subtitles</strong>
+          <span>When off, only subtitles for foreign-language parts show.</span>
+        </span>
+        <span class={['switch', { on: device.subtitles }]}></span>
+      </button>
+      <button class="toggle" {@attach focusable({ onSelect: () => nextLanguage('subtitleLanguage') })}>
+        <span class="label">
+          <strong>Subtitle language</strong>
+          <span>Used when subtitles are on.</span>
+        </span>
+        <span class="value">{languageName(LANGUAGES, device.subtitleLanguage)}</span>
+      </button>
+    </div>
+  {/if}
 
   <div class="group">
     <h2>Network</h2>
@@ -369,6 +433,15 @@
   .label span {
     font-size: 22px;
     color: var(--text-dim);
+  }
+  .value {
+    flex: none;
+    font-size: 28px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .toggle:global([data-focused]) .value {
+    color: var(--text);
   }
   .switch {
     flex: none;

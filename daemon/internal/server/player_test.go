@@ -115,6 +115,36 @@ func TestVolumeLevelingSetting(t *testing.T) {
 	}
 }
 
+func TestTrackPrefsArePerProfile(t *testing.T) {
+	api := newTestAPI(t)
+	_ = api.store.Update(func(st *config.State) error {
+		st.Profiles = map[string]*config.Profile{jasperID: {UserID: jasperID, Name: "Jasper"}}
+		st.ActiveProfile = jasperID
+		return nil
+	})
+	var got settings
+	if api.call("GET", "/api/settings", "", &got); got.AudioLanguage != "eng" || got.Subtitles || got.SubtitleLanguage != "eng" {
+		t.Fatalf("defaults = %+v, want English audio and subtitles off", got)
+	}
+	if code := api.call("PUT", "/api/settings", `{"audioLanguage":"english"}`, nil); code != http.StatusBadRequest {
+		t.Errorf("bad language code: %d", code)
+	}
+	if code := api.call("PUT", "/api/settings", `{"audioLanguage":"","subtitles":true}`, &got); code != http.StatusOK ||
+		got.AudioLanguage != "" || !got.Subtitles || got.SubtitleLanguage != "eng" {
+		t.Fatalf("PUT = %d %+v", code, got)
+	}
+	if tp := api.srv.TrackPrefs(jasperID); tp.AudioLanguage != "" || !tp.Subtitles {
+		t.Errorf("player sees %+v", tp)
+	}
+	if tp := api.srv.TrackPrefs("another-user"); tp.AudioLanguage != "eng" || tp.Subtitles {
+		t.Errorf("another profile got %+v", tp)
+	}
+	_ = api.store.Update(func(st *config.State) error { st.ActiveProfile = ""; return nil })
+	if code := api.call("PUT", "/api/settings", `{"subtitles":false}`, nil); code != http.StatusUnauthorized {
+		t.Errorf("signed out: %d", code)
+	}
+}
+
 type fakeMusic struct {
 	active bool
 	keys   []string

@@ -55,7 +55,7 @@ type Options struct {
 	now    func() time.Time
 }
 
-// Settings are device-wide preferences, saved by the daemon.
+// Settings are the preferences saved by the daemon: device-wide, apart from TrackPrefs.
 type Settings interface {
 	// LevelVolume reports whether to play every video at the same loudness.
 	LevelVolume() bool
@@ -66,6 +66,8 @@ type Settings interface {
 	// SubtitleSize is one of the SubtitleSizes names ("" means normal).
 	SubtitleSize() string
 	SetSubtitleSize(size string) error
+	// TrackPrefs are the audio and subtitle choices of a profile (a Jellyfin user ID).
+	TrackPrefs(userID string) TrackPrefs
 }
 
 // Loudness knows how loud each video's audio tracks are.
@@ -125,6 +127,9 @@ type Player struct {
 
 	lmu    sync.Mutex
 	lineup lineup // Live TV channels in number order, for changing channel
+
+	cmu     sync.Mutex
+	carried *carried // tracks picked during an episode, for the show's next ones
 }
 
 type session struct {
@@ -538,6 +543,23 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 		return nil, userError("There's nothing to play")
 	}
 	src := info.MediaSources[0]
+	var audio, sub int
+	if rs != nil {
+		audio, sub = rs.audio, rs.sub
+	} else {
+		audio, sub = pickTracks(src, p.trackPrefs(userID, item))
+		defAudio, defSub := intOr(src.DefaultAudioStreamIndex, -1), intOr(src.DefaultSubtitleStreamIndex, -1)
+		// A transcode is made with Jellyfin's default tracks, so ask again for the chosen ones.
+		if !src.SupportsDirectPlay && src.TranscodingURL != "" && (audio != defAudio || sub != defSub) {
+			req.AudioStreamIndex, req.SubtitleStreamIndex = &audio, &sub
+			again, err := jf.PlaybackInfo(ctx, id, req)
+			if err == nil && again.ErrorCode == "" && len(again.MediaSources) > 0 {
+				info, src = again, again.MediaSources[0]
+			} else {
+				audio, sub = defAudio, defSub
+			}
+		}
+	}
 	s := &session{
 		jf: jf, userID: userID, item: item, src: src,
 		playSession: info.PlaySessionID, start: start,
@@ -555,18 +577,9 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 	default:
 		return nil, userError("This video can't be played on this device")
 	}
+	s.audio, s.sub = audio, sub
 	if rs != nil {
-		s.audio, s.sub = rs.audio, rs.sub
 		s.speed, s.subDelay, s.audioDelay = rs.speed, rs.subDelay, rs.audioDelay
-	} else {
-		if src.DefaultAudioStreamIndex != nil {
-			s.audio = *src.DefaultAudioStreamIndex
-		} else if a := tracksOf(src, "Audio"); len(a) > 0 {
-			s.audio = a[0].Index
-		}
-		if src.DefaultSubtitleStreamIndex != nil {
-			s.sub = *src.DefaultSubtitleStreamIndex
-		}
 	}
 	s.trick = pickTrickplay(item, src.ID)
 	s.title, s.ctx = describe(item)
@@ -830,6 +843,7 @@ func (p *Player) fetchExtras(s *session) {
 
 // endSession reports the end of playback to Jellyfin and clears the OSD.
 func (p *Player) endSession(s *session, failed bool) {
+	p.expireCarried()
 	if s.loaded {
 		r := p.reportBody(s)
 		r.Failed = failed
@@ -1380,6 +1394,7 @@ func (p *Player) setAudio(t track) {
 		return
 	}
 	s.audio = t.Index
+	p.carryTracks(s)
 	p.flash("Audio: " + t.Label)
 	if s.method != "DirectPlay" {
 		p.restart()
@@ -1399,6 +1414,7 @@ func (p *Player) setSub(t track) {
 		return
 	}
 	s.sub = t.Index
+	p.carryTracks(s)
 	if t.Index < 0 {
 		p.flash("Subtitles off")
 		_, _ = p.command("set_property", "sid", "no")

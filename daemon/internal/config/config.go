@@ -47,6 +47,29 @@ type State struct {
 	NightMode bool `json:"nightMode,omitempty"`
 	// SubtitleSize is the player's subtitle size; "" is normal.
 	SubtitleSize string `json:"subtitleSize,omitempty"`
+	// TrackPrefs holds each profile's audio and subtitle choices by Jellyfin user ID.
+	// Like Accents, it survives signing out. Profiles without one use DefaultTrackPrefs.
+	TrackPrefs map[string]TrackPrefs `json:"trackPrefs,omitempty"`
+}
+
+// TrackPrefs are the audio and subtitles a profile's videos start with.
+type TrackPrefs struct {
+	// AudioLanguage is an ISO 639-2 code, or "" for each video's original language.
+	AudioLanguage string `json:"audioLanguage"`
+	// Subtitles turns on subtitles in SubtitleLanguage (an ISO 639-2 code).
+	Subtitles        bool   `json:"subtitles"`
+	SubtitleLanguage string `json:"subtitleLanguage"`
+}
+
+// DefaultTrackPrefs are English audio with subtitles off.
+var DefaultTrackPrefs = TrackPrefs{AudioLanguage: "eng", SubtitleLanguage: "eng"}
+
+// TrackPrefsFor returns a profile's track choices, or the defaults.
+func (st State) TrackPrefsFor(userID string) TrackPrefs {
+	if tp, ok := st.TrackPrefs[userID]; ok {
+		return tp
+	}
+	return DefaultTrackPrefs
 }
 
 // Store is a concurrency-safe, file-backed State. The file holds access tokens,
@@ -133,6 +156,12 @@ func (st State) clone() State {
 	for k, p := range st.Profiles {
 		cp := *p
 		c.Profiles[k] = &cp
+	}
+	if st.TrackPrefs != nil {
+		c.TrackPrefs = make(map[string]TrackPrefs, len(st.TrackPrefs))
+		for k, v := range st.TrackPrefs {
+			c.TrackPrefs[k] = v
+		}
 	}
 	return c
 }

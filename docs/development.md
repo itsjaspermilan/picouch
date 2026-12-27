@@ -161,6 +161,18 @@ on `localhost:8099`; the VM forwards that port.
   (`{"levelVolume": true, "nightMode": false, "subtitleSize": ""}`; PUT changes only the
   fields it sends; sizes are `small`, `""`, `large` and `larger`). Changes apply to the
   video that's playing.
+- The same endpoint carries the active profile's track choices: `audioLanguage` (ISO
+  639-2 such as `eng` or `tam`; `""` plays each video's original, i.e. Jellyfin's default
+  track), `subtitles` (bool) and `subtitleLanguage`. They are stored per Jellyfin user in
+  the daemon's state (`trackPrefs`, survives sign-out), default to English audio with
+  subtitles off, and apply from the next video. PUTting them needs a signed-in profile.
+- The player picks tracks itself (`daemon/internal/player/prefs.go`): the audio language
+  if the video has it (avoiding commentary), else Jellyfin's default; subtitles in the
+  chosen language when on (non-forced first). With subtitles off, a forced track in the
+  audio's language still shows (signs, foreign dialogue). For a transcode it asks
+  Jellyfin again with the chosen indexes. Changing audio or subtitles in the player
+  carries over to the next episodes of that show for that profile, until another title
+  plays or 3 hours after playback stops.
 
 ### Sound
 

@@ -13,7 +13,7 @@ export interface Profile {
   accent?: string
 }
 
-/** Device-wide preferences, shared by every profile. */
+/** Device-wide preferences, shared by every profile, plus the active profile's track choices. */
 export interface Settings {
   /** Play every video and song at the same loudness (measured once per video). */
   levelVolume: boolean
@@ -21,6 +21,11 @@ export interface Settings {
   nightMode: boolean
   /** "small", "" (normal), "large" or "larger"; picked in the player's Subtitles panel. */
   subtitleSize: string
+  /** The active profile's audio language (ISO 639-2, e.g. "eng"); "" plays each video's original. */
+  audioLanguage: string
+  /** Whether the active profile's videos start with subtitles in subtitleLanguage. */
+  subtitles: boolean
+  subtitleLanguage: string
 }
 
 export interface Status {

@@ -49,6 +49,36 @@ func TestMPVTrackIDSkipsExternalStreams(t *testing.T) {
 	}
 }
 
+func TestPickTracks(t *testing.T) {
+	def := 2
+	src := jellyfin.MediaSource{DefaultAudioStreamIndex: &def, MediaStreams: []jellyfin.MediaStream{
+		{Index: 0, Type: "Video"},
+		{Index: 1, Type: "Audio", Language: "eng", Title: "Director's Commentary"},
+		{Index: 2, Type: "Audio", Language: "jpn", IsDefault: true},
+		{Index: 3, Type: "Audio", Language: "en"},
+		{Index: 4, Type: "Subtitle", Language: "eng", IsForced: true},
+		{Index: 5, Type: "Subtitle", Language: "eng"},
+		{Index: 6, Type: "Subtitle", Language: "jpn", IsForced: true},
+		{Index: 7, Type: "Subtitle", Language: "spa"},
+	}}
+	cases := []struct {
+		name       string
+		prefs      TrackPrefs
+		audio, sub int
+	}{
+		{"English audio, not the commentary; forced English subtitles only", TrackPrefs{AudioLanguage: "eng", SubtitleLanguage: "eng"}, 3, 4},
+		{"original audio keeps Jellyfin's default and its forced subtitles", TrackPrefs{}, 2, 6},
+		{"subtitles on skip forced ones", TrackPrefs{AudioLanguage: "eng", Subtitles: true, SubtitleLanguage: "eng"}, 3, 5},
+		{"other subtitle language", TrackPrefs{AudioLanguage: "jpn", Subtitles: true, SubtitleLanguage: "spa"}, 2, 7},
+		{"missing languages fall back", TrackPrefs{AudioLanguage: "tam", Subtitles: true, SubtitleLanguage: "tam"}, 2, 6},
+	}
+	for _, c := range cases {
+		if a, s := pickTracks(src, c.prefs); a != c.audio || s != c.sub {
+			t.Errorf("%s: got audio %d, subtitles %d; want %d, %d", c.name, a, s, c.audio, c.sub)
+		}
+	}
+}
+
 func TestTrackLabels(t *testing.T) {
 	cases := []struct {
 		s    jellyfin.MediaStream
@@ -302,10 +332,17 @@ type harness struct {
 }
 
 type fakeSettings struct {
-	mu    sync.Mutex
-	level bool
-	night bool
-	size  string
+	mu     sync.Mutex
+	level  bool
+	night  bool
+	size   string
+	tracks TrackPrefs
+}
+
+func (f *fakeSettings) TrackPrefs(string) TrackPrefs {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tracks
 }
 
 func (f *fakeSettings) NightMode() bool {
@@ -479,6 +516,33 @@ func TestPlayResumesWithJellyfinTracksAndReports(t *testing.T) {
 	h.eventually("stopped report", func() bool { r, _ := h.jf.last(); return r == "stopped" })
 	if h.mpv.find("stop") == nil {
 		t.Error("mpv was not stopped")
+	}
+}
+
+func TestPickedSubtitlesCarryToTheNextEpisode(t *testing.T) {
+	h := newHarness(t)
+	h.settings.tracks = TrackPrefs{AudioLanguage: "eng", SubtitleLanguage: "eng"}
+	h.startPlaying()
+	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "aid=1") || !strings.Contains(opts, "sid=no") {
+		t.Fatalf("first episode started with %q, want English audio and no subtitles", opts)
+	}
+	h.p.post(func() { h.p.setSub(track{Index: 3, Label: "English"}) })
+	h.sync()
+
+	if err := h.p.Play(nextID, false); err != nil {
+		t.Fatal(err)
+	}
+	h.eventually("second loadfile", func() bool { return h.mpv.count("loadfile") == 2 })
+	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "sid=1") {
+		t.Errorf("next episode started with %q, want the subtitles picked in the last one", opts)
+	}
+
+	// Another profile starts with its own choices.
+	h.p.cmu.Lock()
+	h.p.carried.userID = "someone-else"
+	h.p.cmu.Unlock()
+	if got := h.p.trackPrefs(userID, &jellyfin.Item{SeriesID: seriesID}); got.Subtitles {
+		t.Error("subtitles carried over to a different profile")
 	}
 }
 
