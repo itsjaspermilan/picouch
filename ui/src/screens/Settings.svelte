@@ -89,23 +89,20 @@
     ['kor', 'Korean'],
     ['chi', 'Chinese'],
   ]
-  const AUDIO_LANGUAGES: [string, string][] = [['', 'Original'], ...LANGUAGES]
-  const languageName = (list: [string, string][], code: string) =>
-    list.find(([c]) => c === code)?.[1] ?? code.toUpperCase()
+  const languageName = (code: string) => LANGUAGES.find(([c]) => c === code)?.[1] ?? code.toUpperCase()
 
   // OK steps through the languages; the list is short enough for a TV remote.
   async function nextLanguage(key: 'audioLanguage' | 'subtitleLanguage') {
     if (!device) return
-    const list = key === 'audioLanguage' ? AUDIO_LANGUAGES : LANGUAGES
-    const i = list.findIndex(([c]) => c === device![key])
+    const i = LANGUAGES.findIndex(([c]) => c === device![key])
     try {
-      device = await api.setSettings({ [key]: list[(i + 1) % list.length][0] })
+      device = await api.setSettings({ [key]: LANGUAGES[(i + 1) % LANGUAGES.length][0] })
     } catch (e) {
       toast.show((e as Error).message)
     }
   }
 
-  async function toggle(key: 'levelVolume' | 'nightMode' | 'subtitles') {
+  async function toggle(key: 'levelVolume' | 'nightMode' | 'originalAudio' | 'subtitles') {
     if (!device) return
     try {
       device = await api.setSettings({ [key]: !device[key] })
@@ -203,16 +200,26 @@
     <div class="group">
       <h2>Audio and subtitles</h2>
       <p class="hint">Just for {session.profile.name}. Changes made while watching carry on to the next episodes.</p>
+      <button
+        class="toggle"
+        role="switch"
+        aria-checked={device.originalAudio}
+        {@attach focusable({ onSelect: () => toggle('originalAudio') })}
+      >
+        <span class="label">
+          <strong>Original audio first</strong>
+          <span>Play each video in the language it was made in when it has that track.</span>
+        </span>
+        <span class={['switch', { on: device.originalAudio }]}></span>
+      </button>
       <button class="toggle" {@attach focusable({ onSelect: () => nextLanguage('audioLanguage') })}>
         <span class="label">
           <strong>Audio language</strong>
           <span>
-            {device.audioLanguage
-              ? 'Used when a video has it, otherwise the original language.'
-              : 'Each video plays in the language it was made in.'}
+            {device.originalAudio ? 'Used when the original language isn\'t there.' : 'Used when a video has it.'}
           </span>
         </span>
-        <span class="value">{languageName(AUDIO_LANGUAGES, device.audioLanguage)}</span>
+        <span class="value">{languageName(device.audioLanguage)}</span>
       </button>
       <button class="toggle" role="switch" aria-checked={device.subtitles} {@attach focusable({ onSelect: () => toggle('subtitles') })}>
         <span class="label">
@@ -226,7 +233,7 @@
           <strong>Subtitle language</strong>
           <span>Used when subtitles are on.</span>
         </span>
-        <span class="value">{languageName(LANGUAGES, device.subtitleLanguage)}</span>
+        <span class="value">{languageName(device.subtitleLanguage)}</span>
       </button>
     </div>
   {/if}

@@ -54,15 +54,17 @@ type State struct {
 
 // TrackPrefs are the audio and subtitles a profile's videos start with.
 type TrackPrefs struct {
-	// AudioLanguage is an ISO 639-2 code, or "" for each video's original language.
+	// OriginalAudio plays the language a title was made in when the video has it.
+	OriginalAudio bool `json:"originalAudio"`
+	// AudioLanguage (ISO 639-2) is used otherwise, or always without OriginalAudio.
 	AudioLanguage string `json:"audioLanguage"`
 	// Subtitles turns on subtitles in SubtitleLanguage (an ISO 639-2 code).
 	Subtitles        bool   `json:"subtitles"`
 	SubtitleLanguage string `json:"subtitleLanguage"`
 }
 
-// DefaultTrackPrefs are English audio with subtitles off.
-var DefaultTrackPrefs = TrackPrefs{AudioLanguage: "eng", SubtitleLanguage: "eng"}
+// DefaultTrackPrefs are the original audio, else English, with subtitles off.
+var DefaultTrackPrefs = TrackPrefs{OriginalAudio: true, AudioLanguage: "eng", SubtitleLanguage: "eng"}
 
 // TrackPrefsFor returns a profile's track choices, or the defaults.
 func (st State) TrackPrefsFor(userID string) TrackPrefs {

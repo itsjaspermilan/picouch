@@ -21,7 +21,9 @@ export interface Settings {
   nightMode: boolean
   /** "small", "" (normal), "large" or "larger"; picked in the player's Subtitles panel. */
   subtitleSize: string
-  /** The active profile's audio language (ISO 639-2, e.g. "eng"); "" plays each video's original. */
+  /** Whether the active profile's videos play in the language they were made in when they have it. */
+  originalAudio: boolean
+  /** The active profile's audio language (ISO 639-2, e.g. "eng"), used when the original isn't there. */
   audioLanguage: string
   /** Whether the active profile's videos start with subtitles in subtitleLanguage. */
   subtitles: boolean

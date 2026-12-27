@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -470,4 +471,53 @@ func writeSeerrError(w http.ResponseWriter, err error) {
 		slog.Warn("seerr unreachable", "err", err)
 		writeError(w, http.StatusBadGateway, msg)
 	}
+}
+
+// OriginalLanguage returns the language a movie or show was made in (ISO 639-1,
+// TMDB's via Seerr), or "" when that isn't known.
+func (s *Server) OriginalLanguage(ctx context.Context, jf *jellyfin.Client, userID string, item *jellyfin.Item) string {
+	title, kind := item.ID, "movie"
+	switch item.Type {
+	case "Movie":
+	case "Episode":
+		title, kind = item.SeriesID, "tv"
+	default:
+		return ""
+	}
+	if title == "" {
+		return ""
+	}
+	v, err := s.seerr.cache.get(ctx, "language:"+title, 24*time.Hour, func(ctx context.Context) (any, error) {
+		ids := item.ProviderIDs
+		if kind == "tv" {
+			show, err := jf.ItemWithFields(ctx, userID, title, "ProviderIds")
+			if err != nil {
+				return nil, err
+			}
+			ids = show.ProviderIDs
+		}
+		id, err := strconv.Atoi(ids["Tmdb"])
+		if err != nil || id <= 0 {
+			return "", nil
+		}
+		return s.withSeerrSession(ctx, func(ctx context.Context, sess *seerrSession) (any, error) {
+			if kind == "tv" {
+				t, err := sess.TV(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				return t.OriginalLanguage, nil
+			}
+			m, err := sess.Movie(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return m.OriginalLanguage, nil
+		})
+	})
+	if err != nil {
+		slog.Debug("original language unknown", "item", item.ID, "err", err)
+		return ""
+	}
+	return v.(string)
 }

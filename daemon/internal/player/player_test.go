@@ -64,16 +64,21 @@ func TestPickTracks(t *testing.T) {
 	cases := []struct {
 		name       string
 		prefs      TrackPrefs
+		original   string
 		audio, sub int
 	}{
-		{"English audio, not the commentary; forced English subtitles only", TrackPrefs{AudioLanguage: "eng", SubtitleLanguage: "eng"}, 3, 4},
-		{"original audio keeps Jellyfin's default and its forced subtitles", TrackPrefs{}, 2, 6},
-		{"subtitles on skip forced ones", TrackPrefs{AudioLanguage: "eng", Subtitles: true, SubtitleLanguage: "eng"}, 3, 5},
-		{"other subtitle language", TrackPrefs{AudioLanguage: "jpn", Subtitles: true, SubtitleLanguage: "spa"}, 2, 7},
-		{"missing languages fall back", TrackPrefs{AudioLanguage: "tam", Subtitles: true, SubtitleLanguage: "tam"}, 2, 6},
+		{"English audio, not the commentary; forced English subtitles only", TrackPrefs{AudioLanguage: "eng", SubtitleLanguage: "eng"}, "", 3, 4},
+		{"no language keeps Jellyfin's default and its forced subtitles", TrackPrefs{}, "", 2, 6},
+		{"subtitles on skip forced ones", TrackPrefs{AudioLanguage: "eng", Subtitles: true, SubtitleLanguage: "eng"}, "", 3, 5},
+		{"other subtitle language", TrackPrefs{AudioLanguage: "jpn", Subtitles: true, SubtitleLanguage: "spa"}, "", 2, 7},
+		{"missing languages fall back", TrackPrefs{AudioLanguage: "tam", Subtitles: true, SubtitleLanguage: "tam"}, "", 2, 6},
+		{"original language comes before English", TrackPrefs{OriginalAudio: true, AudioLanguage: "eng"}, "ja", 2, 6},
+		{"English when the original isn't there", TrackPrefs{OriginalAudio: true, AudioLanguage: "eng"}, "ta", 3, 4},
+		{"English when the original isn't known", TrackPrefs{OriginalAudio: true, AudioLanguage: "eng"}, "", 3, 4},
+		{"original audio turned off", TrackPrefs{AudioLanguage: "eng"}, "ja", 3, 4},
 	}
 	for _, c := range cases {
-		if a, s := pickTracks(src, c.prefs); a != c.audio || s != c.sub {
+		if a, s := pickTracks(src, c.prefs, c.original); a != c.audio || s != c.sub {
 			t.Errorf("%s: got audio %d, subtitles %d; want %d, %d", c.name, a, s, c.audio, c.sub)
 		}
 	}
@@ -543,6 +548,21 @@ func TestPickedSubtitlesCarryToTheNextEpisode(t *testing.T) {
 	h.p.cmu.Unlock()
 	if got := h.p.trackPrefs(userID, &jellyfin.Item{SeriesID: seriesID}); got.Subtitles {
 		t.Error("subtitles carried over to a different profile")
+	}
+}
+
+func TestOriginalAudioComesFirst(t *testing.T) {
+	h := newHarness(t)
+	h.settings.tracks = TrackPrefs{OriginalAudio: true, AudioLanguage: "eng", SubtitleLanguage: "eng"}
+	h.p.opts.OriginalLanguage = func(ctx context.Context, jf *jellyfin.Client, user string, item *jellyfin.Item) string {
+		if item.SeriesID != seriesID {
+			t.Errorf("asked about %+v", item)
+		}
+		return "ja"
+	}
+	h.startPlaying()
+	if opts := h.mpv.find("loadfile")[4].(string); !strings.Contains(opts, "aid=2") {
+		t.Errorf("started with %q, want the Japanese original", opts)
 	}
 }
 

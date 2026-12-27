@@ -72,6 +72,8 @@ func main() {
 		Accent:     api.ActiveAccent,
 		Settings:   api,
 		Loudness:   meter,
+
+		OriginalLanguage: api.OriginalLanguage,
 	})
 	api.Player = pl
 	music := player.NewMusic(player.MusicOptions{

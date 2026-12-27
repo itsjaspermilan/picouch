@@ -47,6 +47,8 @@ type Options struct {
 	Settings Settings
 	// Loudness has each video's measured loudness, for evening out volume.
 	Loudness Loudness
+	// OriginalLanguage returns the language a movie or show was made in, or "" if unknown.
+	OriginalLanguage func(ctx context.Context, jf *jellyfin.Client, userID string, item *jellyfin.Item) string
 
 	// sinkChannels is how many channels the sound output has (0 if unknown).
 	sinkChannels func() int
@@ -547,7 +549,14 @@ func (p *Player) prepare(ctx context.Context, jf *jellyfin.Client, userID, id st
 	if rs != nil {
 		audio, sub = rs.audio, rs.sub
 	} else {
-		audio, sub = pickTracks(src, p.trackPrefs(userID, item))
+		prefs := p.trackPrefs(userID, item)
+		var original string
+		if prefs.OriginalAudio && p.opts.OriginalLanguage != nil {
+			lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			original = p.opts.OriginalLanguage(lctx, jf, userID, item)
+			cancel()
+		}
+		audio, sub = pickTracks(src, prefs, original)
 		defAudio, defSub := intOr(src.DefaultAudioStreamIndex, -1), intOr(src.DefaultSubtitleStreamIndex, -1)
 		// A transcode is made with Jellyfin's default tracks, so ask again for the chosen ones.
 		if !src.SupportsDirectPlay && src.TranscodingURL != "" && (audio != defAudio || sub != defSub) {

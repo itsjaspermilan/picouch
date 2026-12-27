@@ -268,21 +268,23 @@ type Video struct {
 }
 
 type Movie struct {
-	ID            int       `json:"id"`
-	Title         string    `json:"title"`
-	Tagline       string    `json:"tagline"`
-	Overview      string    `json:"overview"`
-	ReleaseDate   string    `json:"releaseDate"`
-	Runtime       int       `json:"runtime"` // minutes
-	Status        string    `json:"status"`
-	VoteAverage   float64   `json:"voteAverage"`
-	Genres        []Genre   `json:"genres"`
-	PosterPath    string    `json:"posterPath"`
-	BackdropPath  string    `json:"backdropPath"`
-	Credits       Credits   `json:"credits"`
-	RelatedVideos []Video   `json:"relatedVideos"`
-	Companies     []Company `json:"productionCompanies"`
-	Releases      struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+	// OriginalLanguage is the ISO 639-1 code of the language it was made in.
+	OriginalLanguage string    `json:"originalLanguage"`
+	Tagline          string    `json:"tagline"`
+	Overview         string    `json:"overview"`
+	ReleaseDate      string    `json:"releaseDate"`
+	Runtime          int       `json:"runtime"` // minutes
+	Status           string    `json:"status"`
+	VoteAverage      float64   `json:"voteAverage"`
+	Genres           []Genre   `json:"genres"`
+	PosterPath       string    `json:"posterPath"`
+	BackdropPath     string    `json:"backdropPath"`
+	Credits          Credits   `json:"credits"`
+	RelatedVideos    []Video   `json:"relatedVideos"`
+	Companies        []Company `json:"productionCompanies"`
+	Releases         struct {
 		Results []struct {
 			Country      string `json:"iso_3166_1"`
 			ReleaseDates []struct {
@@ -330,8 +332,10 @@ type Season struct {
 }
 
 type TV struct {
-	ID               int       `json:"id"`
-	Name             string    `json:"name"`
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	// OriginalLanguage is the ISO 639-1 code of the language it was made in.
+	OriginalLanguage string    `json:"originalLanguage"`
 	Tagline          string    `json:"tagline"`
 	Overview         string    `json:"overview"`
 	FirstAirDate     string    `json:"firstAirDate"`

@@ -119,7 +119,7 @@ type ItemsPage struct {
 const ListFields = "Overview,Genres,ProductionYear,PremiereDate,ChildCount,Taglines"
 
 // PlayFields are the extra fields the player needs.
-const PlayFields = "Overview,Trickplay,ParentId"
+const PlayFields = "Overview,Trickplay,ParentId,ProviderIds"
 
 // DetailFields are the extra fields requested for a detail page.
 const DetailFields = ListFields + ",People,Studios,MediaStreams,RemoteTrailers,OfficialRating,CriticRating"

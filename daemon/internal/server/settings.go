@@ -33,7 +33,7 @@ func (s *Server) currentSettings() settings {
 // TrackPrefs are a profile's audio and subtitle choices.
 func (s *Server) TrackPrefs(userID string) player.TrackPrefs {
 	tp := s.Store.Get().TrackPrefsFor(userID)
-	return player.TrackPrefs{AudioLanguage: tp.AudioLanguage, Subtitles: tp.Subtitles, SubtitleLanguage: tp.SubtitleLanguage}
+	return player.TrackPrefs{OriginalAudio: tp.OriginalAudio, AudioLanguage: tp.AudioLanguage, Subtitles: tp.Subtitles, SubtitleLanguage: tp.SubtitleLanguage}
 }
 
 // LevelVolume reports whether the player should even out loudness.
@@ -80,23 +80,27 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 		NightMode    *bool   `json:"nightMode"`
 		SubtitleSize *string `json:"subtitleSize"`
 		// The active profile's track choices; they apply from the next video.
+		OriginalAudio    *bool   `json:"originalAudio"`
 		AudioLanguage    *string `json:"audioLanguage"`
 		Subtitles        *bool   `json:"subtitles"`
 		SubtitleLanguage *string `json:"subtitleLanguage"`
 	}
 	if err := readJSON(r, &req); err != nil || (req.SubtitleSize != nil && !player.ValidSubtitleSize(*req.SubtitleSize)) ||
-		(req.AudioLanguage != nil && *req.AudioLanguage != "" && !languageCode.MatchString(*req.AudioLanguage)) ||
+		(req.AudioLanguage != nil && !languageCode.MatchString(*req.AudioLanguage)) ||
 		(req.SubtitleLanguage != nil && !languageCode.MatchString(*req.SubtitleLanguage)) {
 		writeError(w, http.StatusBadRequest, "invalid settings")
 		return
 	}
-	tracks := req.AudioLanguage != nil || req.Subtitles != nil || req.SubtitleLanguage != nil
+	tracks := req.OriginalAudio != nil || req.AudioLanguage != nil || req.Subtitles != nil || req.SubtitleLanguage != nil
 	err := s.Store.Update(func(st *config.State) error {
 		if tracks {
 			if st.Profiles[st.ActiveProfile] == nil {
 				return errNotSignedIn
 			}
 			tp := st.TrackPrefsFor(st.ActiveProfile)
+			if req.OriginalAudio != nil {
+				tp.OriginalAudio = *req.OriginalAudio
+			}
 			if req.AudioLanguage != nil {
 				tp.AudioLanguage = *req.AudioLanguage
 			}
