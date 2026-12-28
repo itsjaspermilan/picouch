@@ -2,6 +2,7 @@ package jellyfin
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -246,6 +247,25 @@ func (c *Client) Segments(ctx context.Context, itemID string) ([]Segment, error)
 	}
 	err := c.get(ctx, "/MediaSegments/"+url.PathEscape(itemID), nil, &page)
 	return page.Items, err
+}
+
+// LyricLine is one line of a song's lyrics; Start is nil for lyrics without timings.
+type LyricLine struct {
+	Text  string `json:"Text"`
+	Start *int64 `json:"Start"`
+}
+
+// Lyrics returns a song's lyrics, or nil if it has none.
+func (c *Client) Lyrics(ctx context.Context, itemID string) ([]LyricLine, error) {
+	var out struct {
+		Lyrics []LyricLine `json:"Lyrics"`
+	}
+	err := c.get(ctx, "/Audio/"+url.PathEscape(itemID)+"/Lyrics", nil, &out)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	return out.Lyrics, err
 }
 
 // NextEpisode returns the episode after episodeID, or nil at the end of a show.

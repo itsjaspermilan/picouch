@@ -171,6 +171,46 @@ func (s *Server) favoriteSongs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// lyricLine is a line of lyrics; At (seconds) is missing when the lyrics have no timings.
+type lyricLine struct {
+	Text string   `json:"text"`
+	At   *float64 `json:"at,omitempty"`
+}
+
+// lyrics returns a song's lyrics, which are synced when every line has a time.
+func (s *Server) lyrics(w http.ResponseWriter, r *http.Request) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	s.withUser(w, r, func(ctx context.Context, jf *jellyfin.Client, _ string) (any, error) {
+		lines, err := jf.Lyrics(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out := struct {
+			Synced bool        `json:"synced"`
+			Lines  []lyricLine `json:"lines"`
+		}{Synced: len(lines) > 0, Lines: make([]lyricLine, 0, len(lines))}
+		for _, l := range lines {
+			line := lyricLine{Text: l.Text}
+			if l.Start != nil {
+				at := float64(*l.Start) / ticksPerSecond
+				line.At = &at
+			} else {
+				out.Synced = false
+			}
+			out.Lines = append(out.Lines, line)
+		}
+		if !out.Synced {
+			for i := range out.Lines {
+				out.Lines[i].At = nil
+			}
+		}
+		return out, nil
+	})
+}
+
 // artistAlbums lists an artist's albums, newest first; guest appearances follow if they have none.
 func (s *Server) artistAlbums(w http.ResponseWriter, r *http.Request) {
 	id, ok := itemID(w, r)

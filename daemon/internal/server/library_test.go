@@ -140,3 +140,44 @@ func TestFavouritingASongUpdatesTheMusicQueue(t *testing.T) {
 		t.Errorf("Jellyfin got %q, music got %v", got, fm.cmds)
 	}
 }
+
+func TestLyrics(t *testing.T) {
+	jf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Audio/" + seriesID + "/Lyrics":
+			_, _ = w.Write([]byte(`{"Metadata":{},"Lyrics":[{"Text":"","Start":0},{"Text":"Take off my disguise","Start":115500000}]}`))
+		case "/Audio/" + episodeID + "/Lyrics":
+			_, _ = w.Write([]byte(`{"Metadata":{},"Lyrics":[{"Text":"Line one"},{"Text":"Line two"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer jf.Close()
+	api := signedInAPI(t, jf)
+
+	type lyrics struct {
+		Synced bool        `json:"synced"`
+		Lines  []lyricLine `json:"lines"`
+	}
+	var got lyrics
+	if code := api.call("GET", "/api/music/lyrics/"+seriesID, "", &got); code != 200 {
+		t.Fatalf("synced: %d", code)
+	}
+	if !got.Synced || len(got.Lines) != 2 || *got.Lines[0].At != 0 || *got.Lines[1].At != 11.55 {
+		t.Errorf("synced = %+v", got)
+	}
+	got = lyrics{}
+	if code := api.call("GET", "/api/music/lyrics/"+episodeID, "", &got); code != 200 {
+		t.Fatalf("plain: %d", code)
+	}
+	if got.Synced || len(got.Lines) != 2 || got.Lines[1].Text != "Line two" || got.Lines[1].At != nil {
+		t.Errorf("plain = %+v", got)
+	}
+	got = lyrics{Synced: true}
+	if code := api.call("GET", "/api/music/lyrics/cccccccccccccccccccccccccccccccc", "", &got); code != 200 {
+		t.Fatalf("none: %d", code)
+	}
+	if got.Synced || len(got.Lines) != 0 {
+		t.Errorf("none = %+v", got)
+	}
+}

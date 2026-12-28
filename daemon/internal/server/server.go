@@ -121,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/music/play", s.musicPlay)
 	mux.HandleFunc("POST /api/music/command", s.musicCommand)
 	mux.HandleFunc("GET /api/music/favorites", s.favoriteSongs)
+	mux.HandleFunc("GET /api/music/lyrics/{id}", s.lyrics)
 	mux.HandleFunc("GET /api/music/albums/{id}/tracks", s.albumTracks)
 	mux.HandleFunc("GET /api/music/artists/{id}/albums", s.artistAlbums)
 
