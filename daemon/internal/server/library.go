@@ -561,7 +561,11 @@ func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.withUser(w, r, func(ctx context.Context, jf *jellyfin.Client, userID string) (any, error) {
-		return nil, jf.SetFavorite(ctx, userID, id, body.Favorite)
+		err := jf.SetFavorite(ctx, userID, id, body.Favorite)
+		if err == nil && s.Music != nil {
+			s.Music.MarkFavorite(id, body.Favorite)
+		}
+		return nil, err
 	})
 }
 

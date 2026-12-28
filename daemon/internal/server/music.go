@@ -23,6 +23,8 @@ type Music interface {
 	Queue() []player.Track
 	Active() bool
 	ApplySettings()
+	// MarkFavorite tells the queue a song was added to or removed from the favourites.
+	MarkFavorite(id string, fav bool)
 }
 
 // musicKeys are the remote keys music takes while the shell is on screen;

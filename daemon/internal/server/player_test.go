@@ -161,6 +161,9 @@ func (f *fakeMusic) PlayIndex(i int)                    { f.cmds = append(f.cmds
 func (f *fakeMusic) Queue() []player.Track              { return nil }
 func (f *fakeMusic) Active() bool                       { return f.active }
 func (f *fakeMusic) ApplySettings()                     {}
+func (f *fakeMusic) MarkFavorite(id string, fav bool) {
+	f.cmds = append(f.cmds, fmt.Sprint("favorite ", id, " ", fav))
+}
 func (f *fakeMusic) State() player.MusicState {
 	if f.active {
 		return player.MusicState{State: "playing", Type: "Audio"}

@@ -138,7 +138,9 @@ on `localhost:8099`; the VM forwards that port.
   "playpause"|"next"|"previous"|"stop"|"seek"|"index", "position":s, "index":n}`;
   `GET /api/music/favorites` (favourite songs by artist, album and track),
   `/api/music/albums/{id}/tracks` and `/api/music/artists/{id}/albums`. Events are
-  type `music`. In the shell, the menu key opens Now Playing while music plays.
+  type `music`. The state and tracks carry `favorite`; `PUT /api/items/{id}/favorite`
+  on a song also updates it in the queue, so Now Playing's heart follows. In the shell,
+  the menu key opens Now Playing while music plays.
 - In the shell, `ui/src/lib/motion.ts` has `cascade` (items that arrive after a row or
   grid is on screen rise in one after another) and the press squeeze on OK. Both use the
   `translate`/`scale` properties so they don't fight focus transforms, and both respect

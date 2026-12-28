@@ -425,6 +425,8 @@ export interface MusicState {
   /** Place in the queue (0-based) and its length. */
   index: number
   count: number
+  /** Whether the song is one of the profile's favourites. */
+  favorite?: boolean
   /** Changes whenever a new queue starts. */
   queueId: number
   error?: string
@@ -438,6 +440,7 @@ export interface Track {
   albumId?: string
   image?: string
   duration: number
+  favorite?: boolean
 }
 
 export type MusicCommand = 'play' | 'pause' | 'playpause' | 'next' | 'previous' | 'stop'

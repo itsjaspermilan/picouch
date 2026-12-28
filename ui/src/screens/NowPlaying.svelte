@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { img, music as api, type Track } from '../lib/api'
+  import { img, library, music as api, type Track } from '../lib/api'
   import { focusEngine, focusable } from '../lib/focus'
   import { clock } from '../lib/format'
   import { onKey } from '../lib/input'
   import { press } from '../lib/motion'
   import { music } from '../lib/music.svelte'
   import { nav } from '../lib/nav.svelte'
+  import { toast } from '../lib/toast.svelte'
   import Eq from '../components/Eq.svelte'
   import Spinner from '../components/Spinner.svelte'
 
@@ -16,6 +17,8 @@
   let prev: HTMLButtonElement
   let main: HTMLButtonElement
   let next: HTMLButtonElement
+  let heart: HTMLButtonElement
+  let saving = false
 
   const s = $derived(music.state)
   const cover = $derived(img(s.image, 640))
@@ -50,6 +53,23 @@
   function control(el: HTMLElement, c: 'previous' | 'playpause' | 'next') {
     press(el)
     music.command(c)
+  }
+
+  // The daemon updates the song's state, and with it the heart, once Jellyfin has it.
+  async function toggleFavorite() {
+    const id = s.itemId
+    const fav = !s.favorite
+    if (!id || saving) return
+    press(heart)
+    saving = true
+    try {
+      await library.setFavorite(id, fav)
+      toast.show(fav ? 'Added to favourites' : 'Removed from favourites')
+    } catch (e) {
+      toast.show((e as Error).message)
+    } finally {
+      saving = false
+    }
   }
 
   onMount(() =>
@@ -112,6 +132,21 @@
         </button>
         <button aria-label="Next" {@attach focusable({ onSelect: () => control(next, 'next') })} bind:this={next}>
           <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z" /></svg>
+        </button>
+        <button
+          class={['fav', { on: s.favorite }]}
+          aria-label={s.favorite ? 'Remove from favourites' : 'Add to favourites'}
+          aria-pressed={!!s.favorite}
+          bind:this={heart}
+          {@attach focusable({ onSelect: toggleFavorite })}
+        >
+          <svg viewBox="0 0 24 24">
+            {#if s.favorite}
+              <path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 5.3 3.1 1.7-1.9 3.2-3.1 5.3-3.1 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z" />
+            {:else}
+              <path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 5.3 3.1 1.7-1.9 3.2-3.1 5.3-3.1 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21zm0-2.4c2.4-1.6 6.2-4.6 7.6-7.6 1-2.2-.3-4.5-2.3-4.5-1.4 0-2.5.9-4.1 2.8L12 10.7l-1.2-1.4C9.2 7.4 8.1 6.5 6.7 6.5c-2 0-3.3 2.3-2.3 4.5 1.4 3 5.2 6 7.6 7.6z" />
+            {/if}
+          </svg>
         </button>
       </div>
 
@@ -305,6 +340,12 @@
     transform: scale(1.1);
     background: var(--text);
     color: var(--bg);
+  }
+  .controls .fav {
+    margin-left: 28px;
+  }
+  .controls .fav.on {
+    color: var(--accent);
   }
   .controls .main:global([data-focused]) {
     background: var(--accent);

@@ -121,3 +121,22 @@ func libraryRoutes(mux *http.ServeMux) {
 		_, _ = w.Write([]byte("maxWidth=" + q.Get("maxWidth") + "&format=" + q.Get("format") + "&tag=" + q.Get("tag")))
 	})
 }
+
+func TestFavouritingASongUpdatesTheMusicQueue(t *testing.T) {
+	var got string
+	jf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer jf.Close()
+	api := signedInAPI(t, jf)
+	fm := &fakeMusic{}
+	api.srv.Music = fm
+
+	if code := api.call("PUT", "/api/items/"+episodeID+"/favorite", `{"favorite":true}`, nil); code/100 != 2 {
+		t.Fatalf("favourite: %d", code)
+	}
+	if got != "POST /UserFavoriteItems/"+episodeID || len(fm.cmds) != 1 || fm.cmds[0] != "favorite "+episodeID+" true" {
+		t.Errorf("Jellyfin got %q, music got %v", got, fm.cmds)
+	}
+}

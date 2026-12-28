@@ -50,6 +50,7 @@ type Track struct {
 	AlbumID  string  `json:"albumId,omitempty"`
 	Image    string  `json:"image,omitempty"`
 	Duration float64 `json:"duration"`
+	Favorite bool    `json:"favorite"`
 
 	imageID string
 	gain    *float64
@@ -72,6 +73,8 @@ type MusicState struct {
 	Duration float64 `json:"duration"`
 	Index    int     `json:"index"`
 	Count    int     `json:"count"`
+	// Favorite is whether the song is one of the profile's favourites.
+	Favorite bool `json:"favorite"`
 	// QueueID changes whenever a new queue starts, so followers know to refetch it.
 	QueueID int    `json:"queueId"`
 	Error   string `json:"error,omitempty"`
@@ -209,6 +212,28 @@ func (m *Music) Queue() []Track {
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	return append([]Track(nil), m.queue...)
+}
+
+// MarkFavorite updates a song in the queue after it was added to or removed
+// from the profile's favourites.
+func (m *Music) MarkFavorite(id string, fav bool) {
+	m.post(func() {
+		found := false
+		for i := range m.tracks {
+			if m.tracks[i].ID == id {
+				m.tracks[i].Favorite, found = fav, true
+			}
+		}
+		if !found {
+			return
+		}
+		m.smu.Lock()
+		m.queue = append([]Track(nil), m.tracks...)
+		m.smu.Unlock()
+		if m.cur >= 0 && m.tracks[m.cur].ID == id && m.State().State != "idle" {
+			m.publish(m.State().State)
+		}
+	})
 }
 
 // Active reports whether music is loaded (playing or paused).
@@ -567,7 +592,7 @@ func (m *Music) publish(state string) {
 		State: state, ItemID: t.ID, Title: t.Name, Type: "Audio",
 		Artist: t.Artist, Album: t.Album, AlbumID: t.AlbumID, Image: t.Image, ImageID: t.imageID,
 		Position: m.pos, Duration: t.Duration,
-		Index: m.cur, Count: len(m.tracks), QueueID: m.queueID,
+		Index: m.cur, Count: len(m.tracks), Favorite: t.Favorite, QueueID: m.queueID,
 	}
 	m.setState(st)
 }
@@ -716,6 +741,7 @@ func toTrack(it jellyfin.Item) Track {
 		Artist:   strings.Join(it.Artists, ", "),
 		Duration: float64(it.RunTimeTicks) / 1e7,
 		gain:     it.NormalizationGain,
+		Favorite: it.UserData != nil && it.UserData.IsFavorite,
 	}
 	if t.Artist == "" {
 		t.Artist = it.AlbumArtist

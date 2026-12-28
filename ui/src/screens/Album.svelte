@@ -89,6 +89,7 @@
               <span class="num">{#if isCurrent(t)}<Eq playing={music.playing} size={20} />{:else}{t.track ?? i + 1}{/if}</span>
               <span class="name">
                 {t.name}
+                {#if t.favorite}<span class="heart" aria-label="Favourite">♥</span>{/if}
                 {#if t.artist && t.artist !== item.artist}<small>{t.artist}</small>{/if}
               </span>
               <span class="len">{t.runtime ? clock(t.runtime) : ''}</span>
@@ -265,6 +266,14 @@
     margin-left: 12px;
     font-size: 19px;
     color: var(--text-dim);
+  }
+  .heart {
+    margin-left: 10px;
+    font-size: 20px;
+    color: var(--accent);
+  }
+  .track:global([data-focused]) .heart {
+    color: inherit;
   }
   .note {
     padding: 80px 24px;

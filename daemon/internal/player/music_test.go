@@ -221,3 +221,20 @@ func TestMusicPlaysFavouriteSongs(t *testing.T) {
 		t.Fatalf("shuffled: %d tracks, start %d, %v", len(tracks), start, err)
 	}
 }
+
+func TestMusicMarksFavouritesInTheQueue(t *testing.T) {
+	h := newMusicHarness(t)
+	if err := h.m.Play(MusicRequest{ID: albumID, StartID: songIDs[1]}); err != nil {
+		t.Fatal(err)
+	}
+	h.waitMusic("loading", func(s MusicState) bool { return s.State == "loading" })
+	h.m.MarkFavorite(songIDs[1], true)
+	if st := h.waitMusic("a favourite", func(s MusicState) bool { return s.Favorite }); st.ItemID != songIDs[1] || st.State != "loading" {
+		t.Errorf("after favouriting: %+v", st)
+	}
+	h.m.MarkFavorite(songIDs[2], true)
+	h.sync()
+	if q := h.m.Queue(); q[0].Favorite || !q[1].Favorite || !q[2].Favorite {
+		t.Errorf("queue favourites: %v %v %v", q[0].Favorite, q[1].Favorite, q[2].Favorite)
+	}
+}
