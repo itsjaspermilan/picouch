@@ -84,7 +84,12 @@ type MusicRequest struct {
 	// StartID is the track to begin with; a track ID alone plays its album from there.
 	StartID string `json:"startId"`
 	Shuffle bool   `json:"shuffle"`
+	// Favorites plays the profile's favourite songs instead of ID.
+	Favorites bool `json:"favorites"`
 }
+
+// FavoritesOrder is the order favourite songs are listed and played in.
+const FavoritesOrder = "AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName"
 
 // ErrNothingToPlay means the request matched no tracks.
 var ErrNothingToPlay = errors.New("there's no music here to play")
@@ -635,7 +640,11 @@ func resolveMusic(ctx context.Context, jf *jellyfin.Client, userID string, req M
 		return err
 	}
 	startID := req.StartID
-	if req.ID == "" {
+	if req.Favorites {
+		if err := query(jellyfin.ItemQuery{Filters: "IsFavorite", SortBy: FavoritesOrder, SortOrder: "Ascending"}); err != nil {
+			return nil, 0, err
+		}
+	} else if req.ID == "" {
 		if err := query(jellyfin.ItemQuery{SortBy: "Random", Limit: shuffleAllSize}); err != nil {
 			return nil, 0, err
 		}

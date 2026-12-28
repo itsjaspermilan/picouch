@@ -29,9 +29,10 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
   show. Every show and film plays at the same
   volume (each one is measured once, like ReplayGain), surround mixes keep dialogue
   clear on stereo speakers, and Night mode tames loud scenes.
-- **Music too.** Browse your Jellyfin albums and artists, or shuffle everything. Music
-  plays gaplessly in the background while you keep browsing, with the volume levelled
-  between songs, and the TV remote's play/pause and skip keys control it.
+- **Music too.** Browse your Jellyfin albums, artists and favourite songs, or shuffle
+  everything or just your favourites. Music plays gaplessly in the background while you
+  keep browsing, with the volume levelled between songs, and the TV remote's play/pause
+  and skip keys control it.
 - **Live TV.** A guide of your Jellyfin Live TV channels with what's on now and next.
   Flick through channels with ▲▼ (or Channel Up/Down) while you watch, keep favourites
   handy, and find the channels you watch on Home under "On now".

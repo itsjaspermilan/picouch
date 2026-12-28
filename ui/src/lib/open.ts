@@ -1,4 +1,4 @@
-import { music, type Item } from './api'
+import { music, type Item, type MusicPlay } from './api'
 import { nav } from './nav.svelte'
 import { toast } from './toast.svelte'
 import Album from '../screens/Album.svelte'
@@ -28,7 +28,7 @@ export function play(item: Item, opts: { fromStart?: boolean } = {}) {
 }
 
 /** Starts music and shows Now Playing; the music carries on behind the shell. */
-export async function playMusic(opts: { id?: string; startId?: string; shuffle?: boolean }) {
+export async function playMusic(opts: MusicPlay) {
   try {
     await music.play(opts)
     openNowPlaying()

@@ -442,15 +442,32 @@ export interface Track {
 
 export type MusicCommand = 'play' | 'pause' | 'playpause' | 'next' | 'previous' | 'stop'
 
+export interface MusicPlay {
+  id?: string
+  startId?: string
+  shuffle?: boolean
+  favorites?: boolean
+}
+
 export const music = {
   state: () => request<MusicState>('GET', '/api/music'),
   queue: () => request<MusicState & { tracks: Track[] }>('GET', '/api/music/queue'),
-  /** Plays an album, artist, playlist or song (its album, from that song); no id with shuffle plays everything. */
-  play: (opts: { id?: string; startId?: string; shuffle?: boolean }) =>
-    request<void>('POST', '/api/music/play', { id: opts.id ?? '', startId: opts.startId ?? '', shuffle: !!opts.shuffle }),
+  /**
+   * Plays an album, artist, playlist or song (its album, from that song); no id with shuffle plays
+   * everything, and favorites plays the profile's favourite songs.
+   */
+  play: (opts: MusicPlay) =>
+    request<void>('POST', '/api/music/play', {
+      id: opts.id ?? '',
+      startId: opts.startId ?? '',
+      shuffle: !!opts.shuffle,
+      favorites: !!opts.favorites,
+    }),
   command: (command: MusicCommand) => request<void>('POST', '/api/music/command', { command }),
   seek: (position: number) => request<void>('POST', '/api/music/command', { command: 'seek', position }),
   playIndex: (index: number) => request<void>('POST', '/api/music/command', { command: 'index', index }),
+  /** The profile's favourite songs, in the order favourites play. */
+  favorites: cached<[], Item[]>(() => '/api/music/favorites'),
   albumTracks: cached<[string], Item[]>((id) => `/api/music/albums/${id}/tracks`),
   artistAlbums: cached<[string], Item[]>((id) => `/api/music/artists/${id}/albums`),
 }

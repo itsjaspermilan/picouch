@@ -131,11 +131,13 @@ on `localhost:8099`; the VM forwards that port.
   previous and stop keys go to the music, and HA's transport controls fall back to it.
   Starting a video or YouTube stops the music, and starting music stops the video.
 - Music API: `GET /api/music` (state) and `/api/music/queue` (state plus tracks);
-  `POST /api/music/play` with `{"id":…, "startId":…, "shuffle":bool}`, where `id` is an
-  album, artist, playlist or song (a song plays its album from there), or empty with
-  shuffle for everything; `POST /api/music/command` with `{"command":"play"|"pause"|
+  `POST /api/music/play` with `{"id":…, "startId":…, "shuffle":bool, "favorites":bool}`,
+  where `id` is an album, artist, playlist or song (a song plays its album from there),
+  or empty with shuffle for everything; `favorites` (without `id`) plays the profile's
+  favourite songs, from `startId` or shuffled; `POST /api/music/command` with `{"command":"play"|"pause"|
   "playpause"|"next"|"previous"|"stop"|"seek"|"index", "position":s, "index":n}`;
-  `GET /api/music/albums/{id}/tracks` and `/api/music/artists/{id}/albums`. Events are
+  `GET /api/music/favorites` (favourite songs by artist, album and track),
+  `/api/music/albums/{id}/tracks` and `/api/music/artists/{id}/albums`. Events are
   type `music`. In the shell, the menu key opens Now Playing while music plays.
 - In the shell, `ui/src/lib/motion.ts` has `cascade` (items that arrive after a row or
   grid is on screen rise in one after another) and the press squeeze on OK. Both use the

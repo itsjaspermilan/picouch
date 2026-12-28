@@ -6,14 +6,18 @@
   import { focusable } from '../lib/focus'
   import { openItem, openNowPlaying, playMusic } from '../lib/open'
   import Eq from './Eq.svelte'
+  import FavoriteSongs from './FavoriteSongs.svelte'
   import Card from './Card.svelte'
   import Spinner from './Spinner.svelte'
 
   let { kind: section }: { kind: 'movies' | 'shows' | 'music' } = $props()
 
-  /** Music browses albums or artists; artists only make sense A–Z. */
-  let musicView = $state<'albums' | 'artists'>('albums')
-  const kind = $derived<BrowseKind>(section === 'music' ? musicView : section)
+  /** Music browses albums, artists (only A–Z makes sense) or favourite songs. */
+  let musicView = $state<'albums' | 'artists' | 'favorites'>('albums')
+  const favorites = $derived(section === 'music' && musicView === 'favorites')
+  const kind = $derived<BrowseKind>(section === 'music' ? (musicView === 'artists' ? 'artists' : 'albums') : section)
+  const musicViews = { albums: 'Albums', artists: 'Artists', favorites: 'Favourites' } as const
+  let favoriteCount = $state(0)
   const nouns: Record<BrowseKind, string> = { movies: 'movies', shows: 'shows', albums: 'albums', artists: 'artists' }
 
   const sorts: { id: BrowseSort; label: string }[] = [
@@ -79,7 +83,7 @@
     void effectiveSort
     void unwatched
     void kind
-    untrack(reload)
+    if (!favorites) untrack(reload)
   })
 
   function focused(index: number) {
@@ -96,15 +100,23 @@
         </button>
       {/if}
       <button class="chip" {@attach focusable({ onSelect: () => playMusic({ shuffle: true }) })}>⤮ Shuffle All</button>
+      {#if favorites && favoriteCount}
+        <button class="chip" {@attach focusable({ onSelect: () => playMusic({ favorites: true, shuffle: true }) })}>
+          ⤮ Shuffle Favourites
+        </button>
+      {/if}
       <span class="sep"></span>
-      {#each ['albums', 'artists'] as const as v (v)}
-        <button class={['chip', { on: musicView === v }]} {@attach focusable({ onSelect: () => (musicView = v) })}>
-          {v === 'albums' ? 'Albums' : 'Artists'}
+      {#each Object.entries(musicViews) as [v, label] (v)}
+        <button
+          class={['chip', { on: musicView === v }]}
+          {@attach focusable({ onSelect: () => (musicView = v as keyof typeof musicViews) })}
+        >
+          {label}
         </button>
       {/each}
-      {#if kind === 'albums'}<span class="sep"></span>{/if}
+      {#if kind === 'albums' && !favorites}<span class="sep"></span>{/if}
     {/if}
-    {#if kind !== 'artists'}
+    {#if kind !== 'artists' && !favorites}
       {#each shownSorts as s (s.id)}
         <button class={['chip', { on: sort === s.id }]} {@attach focusable({ onSelect: () => (sort = s.id) })}>
           {s.label}
@@ -117,11 +129,17 @@
         {unwatched ? '● ' : ''}Unwatched
       </button>
     {/if}
-    <span class="count">{total ? `${total} ${nouns[kind]}` : ''}</span>
+    <span class="count">
+      {#if favorites}{favoriteCount ? `${favoriteCount} ${favoriteCount === 1 ? 'song' : 'songs'}` : ''}{:else}{total
+          ? `${total} ${nouns[kind]}`
+          : ''}{/if}
+    </span>
   </div>
 
   <div class="scroller">
-    {#if error}
+    {#if favorites}
+      <FavoriteSongs bind:count={favoriteCount} />
+    {:else if error}
       <p class="error">{error}</p>
     {:else if !items.length && loading}
       <div class="center"><Spinner /></div>

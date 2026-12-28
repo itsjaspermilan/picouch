@@ -196,3 +196,28 @@ func TestMusicPreviousRestartsASongUnderway(t *testing.T) {
 		t.Errorf("previous changed song: %v", c)
 	}
 }
+
+func TestMusicPlaysFavouriteSongs(t *testing.T) {
+	jf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/Items" || q.Get("filters") != "IsFavorite" || q.Get("includeItemTypes") != "Audio" || q.Get("parentId") != "" {
+			t.Errorf("favourites query %s %v", r.URL.Path, q)
+		}
+		var items []string
+		for _, id := range songIDs {
+			items = append(items, fmt.Sprintf(`{"Id":%q,"Name":"Song","Type":"Audio"}`, id))
+		}
+		fmt.Fprintf(w, `{"Items":[%s],"TotalRecordCount":3}`, strings.Join(items, ","))
+	}))
+	defer jf.Close()
+	c := jellyfin.New(jf.URL, jellyfin.Device{ID: "dev1", Name: "test"}).WithToken("tok")
+
+	tracks, start, err := resolveMusic(context.Background(), c, userID, MusicRequest{Favorites: true, StartID: songIDs[2]})
+	if err != nil || len(tracks) != 3 || start != 2 {
+		t.Fatalf("from a favourite: %d tracks, start %d, %v", len(tracks), start, err)
+	}
+	tracks, start, err = resolveMusic(context.Background(), c, userID, MusicRequest{Favorites: true, Shuffle: true})
+	if err != nil || len(tracks) != 3 || start != 0 {
+		t.Fatalf("shuffled: %d tracks, start %d, %v", len(tracks), start, err)
+	}
+}

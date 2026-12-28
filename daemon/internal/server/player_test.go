@@ -180,6 +180,12 @@ func TestMusicTakesMediaKeysAndMakesWayForVideo(t *testing.T) {
 	s := New(Options{UI: fstest.MapFS{}, Store: store, Hub: hub, Player: fp, Music: fm})
 	api := &testAPI{t: t, h: s.Handler(), store: store}
 
+	if code := api.call("POST", "/api/music/play", `{"favorites":true,"id":"`+jasperID+`"}`, nil); code != 400 {
+		t.Errorf("favourites with an id: %d", code)
+	}
+	if code := api.call("POST", "/api/music/play", `{"favorites":true}`, nil); code != 202 {
+		t.Errorf("favourites: %d", code)
+	}
 	if code := api.call("POST", "/api/music/play", `{"id":"`+jasperID+`"}`, nil); code != 202 || !fm.active {
 		t.Fatalf("music play: %d", code)
 	}

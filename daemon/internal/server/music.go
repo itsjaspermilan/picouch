@@ -65,7 +65,7 @@ func (s *Server) musicPlay(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &req); err != nil ||
 		(req.ID != "" && !userIDPattern.MatchString(req.ID)) ||
 		(req.StartID != "" && !userIDPattern.MatchString(req.StartID)) ||
-		(req.ID == "" && !req.Shuffle) {
+		(req.Favorites && req.ID != "") || (req.ID == "" && !req.Shuffle && !req.Favorites) {
 		writeError(w, http.StatusBadRequest, "invalid music")
 		return
 	}
@@ -83,6 +83,8 @@ func (s *Server) musicPlay(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, errNotSignedIn):
 			writeError(w, http.StatusUnauthorized, "Choose a profile first")
+		case errors.Is(err, player.ErrNothingToPlay) && req.Favorites:
+			writeError(w, http.StatusNotFound, "You haven't got any favourite songs yet")
 		case errors.Is(err, player.ErrNothingToPlay):
 			writeError(w, http.StatusNotFound, "There's no music here to play")
 		default:
@@ -148,6 +150,18 @@ func (s *Server) albumTracks(w http.ResponseWriter, r *http.Request) {
 	s.withUser(w, r, func(ctx context.Context, jf *jellyfin.Client, userID string) (any, error) {
 		page, err := jf.Items(ctx, userID, jellyfin.ItemQuery{Types: "Audio", ParentID: id,
 			SortBy: "ParentIndexNumber,IndexNumber,SortName", SortOrder: "Ascending", Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		return toCards(page.Items), nil
+	})
+}
+
+// favoriteSongs lists the profile's favourite songs in the order they play.
+func (s *Server) favoriteSongs(w http.ResponseWriter, r *http.Request) {
+	s.withUser(w, r, func(ctx context.Context, jf *jellyfin.Client, userID string) (any, error) {
+		page, err := jf.Items(ctx, userID, jellyfin.ItemQuery{Types: "Audio", Filters: "IsFavorite",
+			SortBy: player.FavoritesOrder, SortOrder: "Ascending", Limit: 1000})
 		if err != nil {
 			return nil, err
 		}
