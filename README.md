@@ -31,7 +31,8 @@ requests, Live TV and YouTube, with HDMI-CEC and Home Assistant built in.
   clear on stereo speakers, and Night mode tames loud scenes.
 - **Music too.** Browse your Jellyfin albums, artists and favourite songs, or shuffle
   everything or just your favourites. The heart in Now Playing adds the playing song to
-  your favourites. Music plays gaplessly in the background while you
+  your favourites, and songs with lyrics in Jellyfin show them there, scrolling along
+  with the song when they're timed (the speech bubble switches to Up Next). Music plays gaplessly in the background while you
   keep browsing, with the volume levelled between songs, and the TV remote's play/pause
   and skip keys control it.
 - **Live TV.** A guide of your Jellyfin Live TV channels with what's on now and next.

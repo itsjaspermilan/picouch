@@ -445,6 +445,12 @@ export interface Track {
 
 export type MusicCommand = 'play' | 'pause' | 'playpause' | 'next' | 'previous' | 'stop'
 
+/** A song's lyrics; when synced, every line has the time (seconds) it is sung at. */
+export interface Lyrics {
+  synced: boolean
+  lines: { text: string; at?: number }[]
+}
+
 export interface MusicPlay {
   id?: string
   startId?: string
@@ -471,6 +477,7 @@ export const music = {
   playIndex: (index: number) => request<void>('POST', '/api/music/command', { command: 'index', index }),
   /** The profile's favourite songs, in the order favourites play. */
   favorites: cached<[], Item[]>(() => '/api/music/favorites'),
+  lyrics: cached<[string], Lyrics>((id) => `/api/music/lyrics/${id}`),
   albumTracks: cached<[string], Item[]>((id) => `/api/music/albums/${id}/tracks`),
   artistAlbums: cached<[string], Item[]>((id) => `/api/music/artists/${id}/albums`),
 }

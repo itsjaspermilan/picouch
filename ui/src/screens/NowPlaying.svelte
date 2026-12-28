@@ -1,6 +1,11 @@
+<script lang="ts" module>
+  // Lyrics, when a song has them, until the viewer picks Up Next instead.
+  let lyricsOn = $state(true)
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { img, library, music as api, type Track } from '../lib/api'
+  import { img, library, music as api, type Lyrics as SongLyrics, type Track } from '../lib/api'
   import { focusEngine, focusable } from '../lib/focus'
   import { clock } from '../lib/format'
   import { onKey } from '../lib/input'
@@ -9,6 +14,7 @@
   import { nav } from '../lib/nav.svelte'
   import { toast } from '../lib/toast.svelte'
   import Eq from '../components/Eq.svelte'
+  import Lyrics from '../components/Lyrics.svelte'
   import Spinner from '../components/Spinner.svelte'
 
   let tracks = $state<Track[]>([])
@@ -18,12 +24,16 @@
   let main: HTMLButtonElement
   let next: HTMLButtonElement
   let heart: HTMLButtonElement
+  let words = $state<HTMLButtonElement>()
+  let lyrics = $state<SongLyrics>()
   let saving = false
 
   const s = $derived(music.state)
   const cover = $derived(img(s.image, 640))
   const progress = $derived(s.duration ? Math.min(1, music.position / s.duration) : 0)
   const upNext = $derived(tracks.slice(s.index + 1).map((t, i) => ({ t, i: s.index + 1 + i })))
+  const hasLyrics = $derived(!!lyrics?.lines.length)
+  const showLyrics = $derived(hasLyrics && lyricsOn)
 
   // A new queue (or the first one) means a new up-next list.
   $effect(() => {
@@ -31,6 +41,18 @@
     api
       .queue()
       .then((q) => (tracks = q.tracks))
+      .catch(() => {})
+  })
+
+  $effect(() => {
+    const id = s.itemId
+    lyrics = undefined
+    if (!id) return
+    api
+      .lyrics(id)
+      .then((l) => {
+        if (s.itemId === id) lyrics = l
+      })
       .catch(() => {})
   })
 
@@ -72,6 +94,11 @@
     }
   }
 
+  function toggleLyrics() {
+    if (words) press(words)
+    lyricsOn = !lyricsOn
+  }
+
   onMount(() =>
     // Left and right on the progress bar skip through the song.
     onKey((key) => {
@@ -94,7 +121,7 @@
       {/key}
     </div>
 
-    <div class="side">
+    <div class={['side', { tall: showLyrics }]}>
       <div class="info">
         {#if s.state === 'loading' && !s.title}
           <Spinner />
@@ -148,9 +175,24 @@
             {/if}
           </svg>
         </button>
+        {#if hasLyrics}
+          <button
+            class={['words', { on: showLyrics }]}
+            aria-label={showLyrics ? 'Show Up Next' : 'Show lyrics'}
+            aria-pressed={showLyrics}
+            bind:this={words}
+            {@attach focusable({ onSelect: toggleLyrics })}
+          >
+            <svg viewBox="0 0 24 24">
+              <path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-9l-5 4v-4H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 5v2h10V8zm0 4v2h7v-2z" />
+            </svg>
+          </button>
+        {/if}
       </div>
 
-      {#if upNext.length}
+      {#if showLyrics && lyrics}
+        <Lyrics {lyrics} position={music.position} duration={s.duration} />
+      {:else if upNext.length}
         <h2>Up Next</h2>
         <ol class="queue" data-focus-group>
           {#each upNext as { t, i } (i)}
@@ -198,6 +240,7 @@
     box-sizing: border-box;
     display: grid;
     grid-template-columns: 640px 1fr;
+    grid-template-rows: minmax(0, 100%);
     align-items: center;
     gap: 110px;
     padding: var(--safe-y) var(--safe-x);
@@ -232,6 +275,12 @@
     flex-direction: column;
     min-width: 0;
     max-height: 100%;
+  }
+  .side.tall {
+    height: 100%;
+  }
+  .side.tall .info {
+    min-height: 0;
   }
   .info {
     min-height: 180px;
@@ -344,7 +393,7 @@
   .controls .fav {
     margin-left: 28px;
   }
-  .controls .fav.on {
+  .controls :is(.fav, .words).on {
     color: var(--accent);
   }
   .controls .main:global([data-focused]) {

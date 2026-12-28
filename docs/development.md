@@ -139,7 +139,11 @@ on `localhost:8099`; the VM forwards that port.
   `GET /api/music/favorites` (favourite songs by artist, album and track),
   `/api/music/albums/{id}/tracks` and `/api/music/artists/{id}/albums`. Events are
   type `music`. The state and tracks carry `favorite`; `PUT /api/items/{id}/favorite`
-  on a song also updates it in the queue, so Now Playing's heart follows. In the shell,
+  on a song also updates it in the queue, so Now Playing's heart follows.
+  `GET /api/music/lyrics/{id}` returns `{"synced":bool, "lines":[{"text":…, "at":s}]}`
+  from Jellyfin's `/Audio/{id}/Lyrics` (`at` only when every line is timed; no lyrics is
+  an empty list). Jellyfin needs a lyrics source, such as `.lrc`/`.txt` files next to the
+  songs or the LrcLib plugin. In the shell,
   the menu key opens Now Playing while music plays.
 - In the shell, `ui/src/lib/motion.ts` has `cascade` (items that arrive after a row or
   grid is on screen rise in one after another) and the press squeeze on OK. Both use the
