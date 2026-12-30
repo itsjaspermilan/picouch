@@ -7,6 +7,18 @@ PiCouch is developed in a Debian 13 VM that mimics the Pi, then deployed to real
 - Go (see `daemon/go.mod`) and Node.js LTS
 - QEMU/KVM and `xorriso` for the dev VM
 
+To keep Go and Node off your machine, use the dev container (needs Podman, defined in
+`.devcontainer/`; dev-container editors can open it too):
+
+```sh
+./dev.sh check   # type-check the UI
+./dev.sh test    # UI tests, go vet, Go tests
+./dev.sh build   # build into build/
+./dev.sh shell
+```
+
+`make deploy` and the VM still run on the host (they need your SSH keys).
+
 ## Dev VM
 
 1. Download the Debian 13 **generic** (not genericcloud, which has no GPU drivers) cloud image
