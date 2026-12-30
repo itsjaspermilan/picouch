@@ -90,7 +90,7 @@
     <span>{display}</span><i class="caret"></i>
   </div>
   {#each rows as row, r (r)}
-    <div class="row">
+    <div class="row" data-focus-group data-focus-fresh>
       {#each row as k, c (c)}
         <button
           class={{ action: !!k.action, submit: k.action === 'submit', on: k.action === 'shift' && shift }}

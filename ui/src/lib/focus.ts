@@ -15,7 +15,8 @@ export interface FocusOptions {
  * registered with `{@attach focusable(...)}`; screens and dialogs attach `focusScope`,
  * and only the newest scope receives focus. Containers marked with
  * `data-focus-group` remember their last focused child, so returning to a row
- * lands where you left it.
+ * lands where you left it (unless they also have `data-focus-fresh`, as the on-screen
+ * keyboard's rows do, where the nearest key is what you expect).
  */
 class FocusEngine {
   private options = new Map<HTMLElement, FocusOptions>()
@@ -93,7 +94,7 @@ class FocusEngine {
 
     // Entering a different row/group: go back to where we were in it.
     const group = next.closest<HTMLElement>('[data-focus-group]')
-    if (group && group !== fromGroup) {
+    if (group && group !== fromGroup && !group.hasAttribute('data-focus-fresh')) {
       const remembered = this.groupMemory.get(group)
       if (remembered && remembered.isConnected && this.isCandidate(remembered)) next = remembered
     }
